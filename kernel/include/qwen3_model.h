@@ -2,7 +2,7 @@
  * kernel/include/qwen3_model.h - Qwen3 quantized model metadata & weight-streaming loader (AI-06).
  *
  * Pure C, freestanding, no allocation, no libc, no floating point, no globals.
- * Parses an explicit little-endian V1 or V2 model header + tensor directory via a
+ * Parses an explicit little-endian V1, V2 or V3 model header + tensor directory via a
  * SYS_MODEL-compatible read callback (chunks <= Q3M_CHUNK = 4096 bytes) and streams
  * individual tensor payloads into caller-supplied bounded buffers.
  */
@@ -58,6 +58,12 @@ enum q3m_tensor_role {
     Q3M_T_FINAL_NORM = 14
 };
 
+enum q3m_storage {
+    Q3M_STORAGE_SHIFT_I8 = 0,
+    Q3M_STORAGE_ROW_I8_F32 = 1,
+    Q3M_STORAGE_BF16 = 2
+};
+
 struct q3m_header {
     uint32_t version;
     uint32_t vocab_size;
@@ -80,6 +86,7 @@ struct q3m_tensor_desc {
     uint32_t shift;
     uint64_t offset;
     uint64_t bytes;
+    enum q3m_storage storage;
 };
 
 typedef int64_t (*q3m_read_fn)(void *ctx, uint64_t off, uint8_t *buf, uint64_t len);
@@ -115,7 +122,7 @@ static inline int q3m_read_exact(q3m_read_fn rd, void *ctx, uint64_t off, uint8_
 
 static inline uint32_t q3m_header_size(uint32_t version)
 {
-    return version == 2u ? Q3M_V2_HDR_SIZE : Q3M_HDR_SIZE;
+    return version >= 2u ? Q3M_V2_HDR_SIZE : Q3M_HDR_SIZE;
 }
 
 /* V2 appends the KV head count and flags to the common 48-byte prefix. */
@@ -124,7 +131,7 @@ static inline int q3m_parse_header(const uint8_t *buf, size_t len, uint64_t obj_
     if (!buf || !out) return Q3M_E_ARG;
     if (len < Q3M_HDR_SIZE || obj_size < Q3M_HDR_SIZE) return Q3M_E_TRUNC;
     if (buf[0] != 'A' || buf[1] != 'U' || buf[2] != 'R' || buf[3] != 'Q' ||
-        buf[4] != '3' || buf[5] != 'V' || (buf[6] != '1' && buf[6] != '2') || buf[7] != 0) return Q3M_E_MAGIC;
+        buf[4] != '3' || buf[5] != 'V' || (buf[6] < '1' || buf[6] > '3') || buf[7] != 0) return Q3M_E_MAGIC;
 
     uint32_t ver = q3m_le32(buf + 8);
     if (ver != (uint32_t)(buf[6] - '0')) return Q3M_E_VERSION;
@@ -178,7 +185,7 @@ static inline int q3m_parse_header(const uint8_t *buf, size_t len, uint64_t obj_
     return Q3M_OK;
 }
 
-/* V2 directory order defines each role exactly once. Vectors are 1 x width. */
+/* V2 and V3 define each role exactly once. Vectors are 1 x width. */
 static inline int q3m_v2_check_shape(const struct q3m_header *h, uint32_t index,
                                      uint16_t layer, uint16_t role, uint32_t rows, uint32_t cols)
 {
@@ -232,22 +239,35 @@ static inline int q3m_read_tensor_desc(const struct q3m_header *h,
     uint64_t toff  = q3m_le64(raw + 16);
     uint64_t tbytes = q3m_le64(raw + 24);
 
-    if (h->version == 2u) {
+    if (h->version >= 2u) {
         rc = q3m_v2_check_shape(h, index, layer, role, rows, cols);
         if (rc != Q3M_OK) return rc;
     } else if (layer >= h->num_layers || role < Q3M_T_EMBED || role > Q3M_T_LM_HEAD) {
         return Q3M_E_FORMAT;
     }
-    int32_t sshift = (int32_t)shift;
     if (rows == 0 || cols == 0) return Q3M_E_DIMS;
-    if (h->version == 2u) {
+    uint64_t expected_bytes = (uint64_t)rows * cols;
+    enum q3m_storage storage = Q3M_STORAGE_SHIFT_I8;
+    if (h->version == 3u) {
+        int norm = role == Q3M_T_INPUT_NORM || role == Q3M_T_POST_ATTN_NORM ||
+                   role == Q3M_T_Q_NORM || role == Q3M_T_K_NORM || role == Q3M_T_FINAL_NORM;
+        if (shift == Q3M_STORAGE_BF16) {
+            storage = Q3M_STORAGE_BF16;
+            expected_bytes *= 2u;
+        } else if (!norm && shift == Q3M_STORAGE_ROW_I8_F32) {
+            storage = Q3M_STORAGE_ROW_I8_F32;
+            expected_bytes += (uint64_t)rows * 4u;
+        } else {
+            return Q3M_E_FORMAT;
+        }
+        shift = 0;
+    } else if (h->version == 2u) {
+        int32_t sshift = (int32_t)shift;
         if (sshift < -15 || sshift > 31) return Q3M_E_DIMS;
     } else if (shift > 31u) {
         return Q3M_E_DIMS;
     }
-
-    uint64_t expected_elems = (uint64_t)rows * (uint64_t)cols;
-    if (tbytes != expected_elems) return Q3M_E_BOUNDS;
+    if (tbytes != expected_bytes) return Q3M_E_BOUNDS;
 
     uint64_t data_start = (uint64_t)q3m_header_size(h->version) + (uint64_t)h->num_tensors * Q3M_ENTRY_SIZE;
     if (toff < data_start || toff > h->total_bytes || tbytes > h->total_bytes - toff) return Q3M_E_BOUNDS;
@@ -259,14 +279,15 @@ static inline int q3m_read_tensor_desc(const struct q3m_header *h,
     out->shift = shift;
     out->offset = toff;
     out->bytes = tbytes;
+    out->storage = storage;
     return Q3M_OK;
 }
 
-/* Preflight every V2 descriptor and require packed payloads in directory order. */
-static inline int q3m_validate_v2_directory(const struct q3m_header *h, q3m_read_fn rd, void *ctx)
+/* Preflight the canonical descriptors and require packed payloads. */
+static inline int q3m_validate_packed_directory(const struct q3m_header *h, q3m_read_fn rd, void *ctx)
 {
     if (!h || !rd) return Q3M_E_ARG;
-    if (h->version != 2u) return Q3M_E_VERSION;
+    if (h->version != 2u && h->version != 3u) return Q3M_E_VERSION;
     uint64_t cursor = Q3M_V2_HDR_SIZE + (uint64_t)h->num_tensors * Q3M_ENTRY_SIZE;
     for (uint32_t i = 0; i < h->num_tensors; ++i) {
         struct q3m_tensor_desc d;
@@ -276,6 +297,13 @@ static inline int q3m_validate_v2_directory(const struct q3m_header *h, q3m_read
         cursor += d.bytes;
     }
     return cursor == h->total_bytes ? Q3M_OK : Q3M_E_BOUNDS;
+}
+
+static inline int q3m_validate_v2_directory(const struct q3m_header *h, q3m_read_fn rd, void *ctx)
+{
+    if (!h || !rd) return Q3M_E_ARG;
+    if (h->version != 2u) return Q3M_E_VERSION;
+    return q3m_validate_packed_directory(h, rd, ctx);
 }
 
 /* Stream one validated tensor payload into caller's bounded `buf` (cap bytes). */

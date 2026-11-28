@@ -102,7 +102,7 @@ static inline int q3f_load_index(struct q3f_arena *a, q3m_read_fn rd, void *ctx,
     if (rc != Q3M_OK) return rc;
     rc = q3m_parse_header(hbuf, Q3M_V2_HDR_SIZE, total_bytes, &a->hdr);
     if (rc != Q3M_OK) return rc;
-    if (a->hdr.version != 2u) return Q3M_E_VERSION;
+    if (a->hdr.version != 2u && a->hdr.version != 3u) return Q3M_E_VERSION;
     if (a->hdr.hidden_dim > Q3F_HIDDEN || a->hdr.intermediate_dim > Q3F_INTER)
         return Q3M_E_DIMS;
     if (a->hdr.num_heads * a->hdr.head_dim > Q3F_MAX_Q_DIM ||
@@ -111,7 +111,7 @@ static inline int q3f_load_index(struct q3f_arena *a, q3m_read_fn rd, void *ctx,
         (a->hdr.num_heads % a->hdr.num_kv_heads) != 0)
         return Q3M_E_DIMS;
 
-    rc = q3m_validate_v2_directory(&a->hdr, rd, ctx);
+    rc = q3m_validate_packed_directory(&a->hdr, rd, ctx);
     if (rc != Q3M_OK) return rc;
 
     uint8_t *lp = (uint8_t *)a->layers;
@@ -154,16 +154,47 @@ static inline int q3f_load_index(struct q3f_arena *a, q3m_read_fn rd, void *ctx,
     return Q3M_OK;
 }
 
+static inline float q3f_float_bits(uint32_t bits)
+{
+    union { uint32_t bits; float value; } x = { .bits = bits };
+    return x.value;
+}
+
+static inline int q3f_read_row(const struct q3m_tensor_desc *d, q3m_read_fn rd, void *ctx,
+                              uint8_t *scratch, uint32_t row, float *out)
+{
+    uint32_t cols = d->cols;
+    int bf16 = d->storage == Q3M_STORAGE_BF16;
+    uint32_t bytes = cols * (bf16 ? 2u : 1u);
+    if (row >= d->rows || !cols || bytes > Q3M_CHUNK) return Q3M_E_DIMS;
+    uint64_t offset = d->offset + (uint64_t)row * bytes;
+    float scale = 1.0f;
+    if (d->storage == Q3M_STORAGE_ROW_I8_F32) {
+        int rc = q3m_read_exact(rd, ctx, d->offset + (uint64_t)row * 4u, scratch, 4);
+        if (rc != Q3M_OK) return rc;
+        scale = q3f_float_bits(q3m_le32(scratch));
+        if (!__builtin_isfinite(scale) || scale <= 0.0f) return Q3M_E_FORMAT;
+        offset += (uint64_t)d->rows * 4u;
+    } else if (!bf16) {
+        scale = q3f_scale_for_shift(d->shift);
+    }
+    int rc = q3m_read_exact(rd, ctx, offset, scratch, bytes);
+    if (rc != Q3M_OK) return rc;
+    for (uint32_t i = 0; i < cols; ++i) {
+        float value = bf16 ? q3f_float_bits((uint32_t)q3m_le16(scratch + 2u * i) << 16) :
+                             (float)(int8_t)scratch[i] * scale;
+        if (!__builtin_isfinite(value) || (d->storage == Q3M_STORAGE_ROW_I8_F32 && scratch[i] == 128))
+            return Q3M_E_FORMAT;
+        out[i] = value;
+    }
+    return Q3M_OK;
+}
+
 static inline int q3f_read_vec(const struct q3m_tensor_desc *d, q3m_read_fn rd, void *ctx,
                                uint8_t *scratch, float *out, uint32_t len)
 {
-    if (d->rows != 1u || d->cols != len || len > Q3M_CHUNK) return Q3M_E_DIMS;
-    int rc = q3m_read_exact(rd, ctx, d->offset, scratch, len);
-    if (rc != Q3M_OK) return rc;
-    float s = q3f_scale_for_shift(d->shift);
-    for (uint32_t i = 0; i < len; ++i)
-        out[i] = (float)(int8_t)scratch[i] * s;
-    return Q3M_OK;
+    if (d->rows != 1u || d->cols != len) return Q3M_E_DIMS;
+    return q3f_read_row(d, rd, ctx, scratch, 0, out);
 }
 
 static inline void q3f_rmsnorm(float *out, const float *x, const float *w, uint32_t n)
@@ -174,9 +205,75 @@ static inline void q3f_rmsnorm(float *out, const float *x, const float *w, uint3
     for (uint32_t i = 0; i < n; ++i) out[i] = x[i] * ss * w[i];
 }
 
+/* Scores are streamed through the same bounded row traversal for projections
+ * and final vocabulary selection. A wide row is accumulated over column tiles. */
+static inline int q3f_v3_scores(const struct q3m_tensor_desc *d, q3m_read_fn rd, void *ctx,
+                                uint8_t *scratch, const float *x, float *out,
+                                uint32_t *best_id, float *best_logit)
+{
+    int bf16 = d->storage == Q3M_STORAGE_BF16;
+    uint32_t width = bf16 ? 2u : 1u, cols = d->cols;
+    if (!d->rows || !cols || cols > Q3M_MAX_INTER) return Q3M_E_DIMS;
+    uint32_t row_bytes = cols * width;
+    uint64_t codes = d->offset + (bf16 ? 0 : (uint64_t)d->rows * 4u);
+    uint8_t scales[64 * 4];
+    uint32_t batch = Q3M_CHUNK / row_bytes;
+    if (!batch) batch = 1;
+    if (batch > 64) batch = 64;
+    for (uint32_t row = 0; row < d->rows;) {
+        uint32_t count = d->rows - row;
+        if (count > batch) count = batch;
+        int rc;
+        if (!bf16) {
+            rc = q3m_read_exact(rd, ctx, d->offset + (uint64_t)row * 4u, scales, count * 4u);
+            if (rc != Q3M_OK) return rc;
+        }
+        if (row_bytes <= Q3M_CHUNK) {
+            rc = q3m_read_exact(rd, ctx, codes + (uint64_t)row * row_bytes, scratch, count * row_bytes);
+            if (rc != Q3M_OK) return rc;
+        }
+        for (uint32_t b = 0; b < count; ++b) {
+            float scale = bf16 ? 1.0f : q3f_float_bits(q3m_le32(scales + 4u * b));
+            if (!__builtin_isfinite(scale) || scale <= 0.0f) return Q3M_E_FORMAT;
+            float score = 0.0f;
+            for (uint32_t col = 0; col < cols;) {
+                const uint8_t *data = scratch;
+                uint32_t n = cols - col;
+                if (row_bytes > Q3M_CHUNK) {
+                    if (n > Q3M_CHUNK / width) n = Q3M_CHUNK / width;
+                    rc = q3m_read_exact(rd, ctx, codes + (uint64_t)(row + b) * row_bytes + col * width,
+                                        scratch, n * width);
+                    if (rc != Q3M_OK) return rc;
+                } else {
+                    data += b * row_bytes;
+                }
+                for (uint32_t i = 0; i < n; ++i) {
+                    float w = bf16 ? q3f_float_bits((uint32_t)q3m_le16(data + 2u * i) << 16) :
+                                     (float)(int8_t)data[i];
+                    if (bf16 ? !__builtin_isfinite(w) : data[i] == 128) return Q3M_E_FORMAT;
+                    score += w * x[col + i];
+                }
+                col += n;
+            }
+            score *= scale;
+            if (!__builtin_isfinite(score)) return Q3M_E_FORMAT;
+            if (out) {
+                out[row + b] = score;
+            } else if (row + b == 0 || score > *best_logit) {
+                *best_logit = score;
+                *best_id = row + b;
+            }
+        }
+        row += count;
+    }
+    return Q3M_OK;
+}
+
 static inline int q3f_matvec(const struct q3m_tensor_desc *d, q3m_read_fn rd, void *ctx,
                              uint8_t *scratch, const float *x, float *out)
 {
+    if (d->storage != Q3M_STORAGE_SHIFT_I8)
+        return q3f_v3_scores(d, rd, ctx, scratch, x, out, 0, 0);
     uint32_t rows = d->rows, cols = d->cols;
     if (!rows || !cols || cols > Q3M_CHUNK) return Q3M_E_DIMS;
     float s = q3f_scale_for_shift(d->shift);
@@ -249,10 +346,8 @@ static inline int q3f_forward_token(struct q3f_arena *a, q3m_read_fn rd, void *c
 
     /* 1. Embedding lookup */
     if (token >= a->embed.rows) return Q3M_E_NOENT;
-    int rc = q3m_read_exact(rd, ctx, a->embed.offset + (uint64_t)token * H, a->read_buf, H);
+    int rc = q3f_read_row(&a->embed, rd, ctx, a->read_buf, token, a->x);
     if (rc != Q3M_OK) return rc;
-    float es = q3f_scale_for_shift(a->embed.shift);
-    for (uint32_t i = 0; i < H; ++i) a->x[i] = (float)(int8_t)a->read_buf[i] * es;
 
     /* 2. Transformer layers */
     for (uint32_t l = 0; l < a->hdr.num_layers; ++l) {
@@ -348,6 +443,8 @@ static inline int q3f_forward_token(struct q3f_arena *a, q3m_read_fn rd, void *c
     uint32_t batch = Q3M_CHUNK / H;
     if (batch == 0) batch = 1;
     uint32_t best_id = 0;
+    if (a->lm_head.storage != Q3M_STORAGE_SHIFT_I8)
+        return q3f_v3_scores(&a->lm_head, rd, ctx, a->read_buf, a->x, 0, out_next_token, &a->last_logit);
     float best_logit = -1e30f;
     for (uint32_t r = 0; r < V;) {
         uint32_t cnt = V - r;
