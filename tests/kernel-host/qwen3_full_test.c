@@ -125,6 +125,10 @@ static void test_synthetic(struct q3f_arena *a, uint32_t version)
     struct mem_ctx mc = { img, cursor };
     CHECK("load synthetic packed model index", q3f_load_index(a, mem_rd, &mc, cursor) == Q3M_OK);
     uint32_t next = 99;
+#ifdef Q3F_TWO_POSITION
+    CHECK("position one requires a completed position zero",
+          q3f_forward_token(a, mem_rd, &mc, 0, 1, &next) == Q3M_E_BOUNDS);
+#endif
     CHECK("forward pos 0 succeeds", q3f_forward_token(a, mem_rd, &mc, 0, 0, &next) == Q3M_OK && next == 2);
 #ifndef Q3F_SINGLE_POSITION
     CHECK("forward pos 1 succeeds", q3f_forward_token(a, mem_rd, &mc, next, 1, &next) == Q3M_OK && next == 2);
@@ -135,6 +139,19 @@ static void test_synthetic(struct q3f_arena *a, uint32_t version)
         if (fabsf(q3f_silu(x) - x / (1.0f + expf(-x))) > 0.000004f) silu_close = 0;
     }
     CHECK("freestanding SiLU matches the libm reference within 4e-6", silu_close);
+#endif
+#ifdef Q3F_TWO_POSITION
+    /* Both cached and live V must contribute. Start with the same token, then
+     * perturb only the cached token's V along one channel; observe the residual. */
+    float unchanged[4];
+    CHECK("reference pos-one state", q3f_forward_token(a, mem_rd, &mc, 2, 1, NULL) == Q3M_OK);
+    memcpy(unchanged, a->x, sizeof(unchanged));
+    a->history[0][Q3F_MAX_KV_DIM] += 1.0f;
+    CHECK("prior token influences second residual", q3f_forward_token(a, mem_rd, &mc, 2, 1, NULL) == Q3M_OK &&
+          fabsf(a->x[0] - unchanged[0]) > 1e-4f);
+    CHECK("bad restart invalidates prior history",
+          q3f_forward_token(a, mem_rd, &mc, 999, 0, NULL) == Q3M_E_NOENT &&
+          q3f_forward_token(a, mem_rd, &mc, 2, 1, NULL) == Q3M_E_BOUNDS);
 #endif
     CHECK("out-of-bounds pos rejected", q3f_forward_token(a, mem_rd, &mc, 0, Q3F_MAX_CTX, &next) == Q3M_E_BOUNDS);
 
@@ -170,6 +187,26 @@ int main(int argc, char **argv)
     struct q3f_arena *a = (struct q3f_arena *)calloc(1, sizeof(*a));
     if (!a) return 2;
 
+#ifdef Q3F_TWO_POSITION
+    static float slabs[4][Q3F_HISTORY_SLAB_BYTES / sizeof(float)];
+    for (unsigned i = 0; i < 4; ++i) a->history[i] = slabs[i];
+    int accurate = 1;
+    for (int i = 0; i < 10400; ++i) {
+        float x = -(float)i / 100.0f;
+        if (fabsf(q3f_softmax_exp(x) - expf(x)) > 2e-7f) accurate = 0;
+    }
+    CHECK("compact softmax exponential agrees with libm", accurate);
+    float vector[128];
+    for (unsigned i = 0; i < 128; ++i) vector[i] = i < 64 ? 1.0f : 0.0f;
+    q3f_rope_head(vector, 128, 1, 1000000.0f);
+    accurate = 1;
+    for (unsigned i = 0; i < 64; ++i) {
+        float angle = 1.0f / powf(1000000.0f, (float)i / 64.0f);
+        if (fabsf(vector[i] - cosf(angle)) > 2e-7f ||
+            fabsf(vector[i+64] - sinf(angle)) > 2e-7f) accurate = 0;
+    }
+    CHECK("position-one RoPE matches libm across 64 frequencies", accurate);
+#endif
     test_synthetic(a, 2);
     test_synthetic(a, 3);
     test_bf16_wide_row();
@@ -211,9 +248,10 @@ int main(int argc, char **argv)
             gen[0] = next;
             uint64_t td0 = now_ns();
             int gcount = 1;
-            for (int step = 1; step < 4; ++step) {
+            for (int step = 1; step < 4 && (unsigned)(plen + step - 1) < Q3F_MAX_CTX; ++step) {
                 rc = q3f_forward_token(a, file_rd, &fc, gen[step - 1], (uint32_t)(plen + step - 1), &next);
                 CHECK("decode token ok", rc == Q3M_OK);
+                if (step == 1) printf("qwen3_full: second token=%u logit=%.9g\n", next, (double)a->last_logit);
                 gen[gcount++] = next;
             }
             uint64_t td1 = now_ns();

@@ -17,7 +17,7 @@ static int64_t model_read(void *ctx, uint64_t off, uint8_t *buf, uint64_t len)
 }
 
 _Static_assert(sizeof(struct q3f_arena) <= USER_HEAP_MAX_PAGES * USER_PAGE_BYTES,
-               "single-position arena fits the ordinary EL0 heap");
+               "compact arena fits the ordinary EL0 heap");
 
 void __attribute__((section(".text._start"))) _start(u64 mode)
 {
@@ -39,11 +39,34 @@ void __attribute__((section(".text._start"))) _start(u64 mode)
                             arena->hdr.vocab_size != 151936 || arena->hdr.num_heads != 16 ||
                             arena->hdr.num_kv_heads != 8 || arena->hdr.head_dim != 128))
         result = Q3M_E_DIMS;
+#ifdef Q3F_TWO_POSITION
+    unsigned allocated = 0;
+    while (result == Q3M_OK && allocated < 4) {
+        /* BOUNDED_ALLOC encodes VMM_ATTR_NORMAL_RW (1) above the byte count. */
+        i64 va = sc(SYS_MEM, 10, (1ULL << 48) | Q3F_HISTORY_SLAB_BYTES, 0, 0, 0);
+        if (va <= 0) result = Q3M_E_BOUNDS;
+        else arena->history[allocated++] = (float *)(uintptr_t)va;
+    }
+#endif
     if (result == Q3M_OK) {
         say("qwen-real: verified 28-layer model index");
         result = q3f_forward_token(arena, model_read, &object, 151643, 0, &next);
     }
     union { float value; uint32_t bits; } logit = { .value = arena->last_logit };
+#ifdef Q3F_TWO_POSITION
+    uint32_t second = 0;
+    if (result == Q3M_OK) {
+        result = q3f_forward_token(arena, model_read, &object, next, 1, &second);
+        if (result == Q3M_OK) {
+            union { float value; uint32_t bits; } score = { .value = arena->last_logit };
+            sayn("qwen-real: second token ", second);
+            sayn("qwen-real: second logit bits ", score.bits);
+        }
+    }
+    while (allocated) {
+        if (sc(SYS_MEM, 11, (i64)arena->history[--allocated], 0, 0, 0) != 0) quit(3);
+    }
+#endif
     if (sc(SYS_MEM, MEM_SHRINK, (i64)pages, 0, 0, 0) != 0) quit(3);
     if (result != Q3M_OK) {
         sayn("qwen-real: forward rejected code ", (u64)(-result));

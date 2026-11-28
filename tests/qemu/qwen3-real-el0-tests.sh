@@ -1,7 +1,9 @@
 #!/bin/sh
 # Opt-in native test. Supply an existing converted Qwen3-0.6B model.
 set -eu
-[ "$#" -eq 1 ] || { echo "usage: $0 local-model.aurq3" >&2; exit 2; }
+profile=Q3F_SINGLE_POSITION
+if [ "${1-}" = --two-position ]; then profile=Q3F_TWO_POSITION; shift; fi
+[ "$#" -eq 1 ] || { echo "usage: $0 [--two-position] local-model.aurq3" >&2; exit 2; }
 model=$(realpath "$1")
 [ -f "$model" ] || exit 2
 root=$(CDPATH='' cd "$(dirname "$0")/../.." && pwd)
@@ -9,7 +11,7 @@ cd "$root"
 work=$(mktemp -d /tmp/aurora-qwen-real.XXXXXX)
 echo "Native model test artifacts: $work"
 
-aarch64-linux-gnu-gcc -O2 -DQ3F_SINGLE_POSITION -ffreestanding -fno-builtin -fno-math-errno \
+aarch64-linux-gnu-gcc -O2 -D"$profile" -ffreestanding -fno-builtin -fno-math-errno \
     -nostdlib -static -no-pie -Wall -Wextra -Werror -Wl,-T,tests/programs/user.ld \
     -Wl,-z,max-page-size=4096 -Wl,--build-id=none -I kernel/include \
     -o "$work/inferclient.elf" tests/programs/qwen3-real-el0.c
@@ -39,7 +41,9 @@ cleanup() { kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-deadline=$((start + 360))
+budget=360
+if [ "$profile" = Q3F_TWO_POSITION ]; then budget=900; fi
+deadline=$((start + budget))
 while kill -0 "$pid" 2>/dev/null && [ "$(date +%s)" -lt "$deadline" ]; do
     if grep -Eq 'Boot complete|KERNEL PANIC|SELFTEST FAILED' "$log"; then break; fi
     sleep 1
@@ -48,7 +52,7 @@ tail -25 "$log"
 grep -q 'Boot complete' "$log"
 grep -q 'qwen-real: verified 28-layer model index' "$log"
 grep -Eq "qwen-real: next token $expected[[:space:]]*$" "$log"
-python3 - "$work/host.log" "$log" <<'PY_LOGIT'
+python3 - "$work/host.log" "$log" "$profile" <<'PY_LOGIT'
 import math
 from pathlib import Path
 import re
@@ -61,6 +65,18 @@ guest, = struct.unpack("<f", struct.pack("<I", bits))
 print(f"Selected-token logit: host {host:.8g}, EL0 {guest:.8g}, absolute difference {abs(host - guest):.3g}")
 if not math.isclose(host, guest, rel_tol=1e-4, abs_tol=1e-4):
     raise SystemExit("EL0 logit differs from the host runtime")
+if sys.argv[3] == "Q3F_TWO_POSITION":
+    host_result = re.search(r"second token=(\d+) logit=(\S+)", Path(sys.argv[1]).read_text())
+    serial = Path(sys.argv[2]).read_text()
+    guest_token = re.search(r"qwen-real: second token (\d+)", serial)
+    guest_bits = re.search(r"qwen-real: second logit bits (\d+)", serial)
+    if not (host_result and guest_token and guest_bits):
+        raise SystemExit("missing second-position results")
+    second_logit, = struct.unpack("<f", struct.pack("<I", int(guest_bits[1])))
+    if guest_token[1] != host_result[1] or not math.isclose(
+            second_logit, float(host_result[2]), rel_tol=1e-4, abs_tol=1e-4):
+        raise SystemExit(f"second position differs: host {host_result.groups()}, EL0 {guest_token[1]}, {second_logit}")
+    print(f"Second position matched: token {guest_token[1]}, selected logit {second_logit:.8g}")
 PY_LOGIT
 grep -Eq 'object 0 as PRINCIPAL_INFER: terminated with exit 0: PASS' "$log"
 grep -Eq 'no leaks: every page is back and no process remains: PASS' "$log"

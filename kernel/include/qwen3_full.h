@@ -16,14 +16,23 @@
 #define AURORA_QWEN3_FULL_H
 
 #include <qwen3_model.h>
-#ifndef Q3F_SINGLE_POSITION
+#if defined(Q3F_SINGLE_POSITION) && defined(Q3F_TWO_POSITION)
+#error "choose one compact Qwen3 profile"
+#endif
+#if defined(Q3F_SINGLE_POSITION) || defined(Q3F_TWO_POSITION)
+#define Q3F_COMPACT
+#else
 #include <math.h>
 #endif
 #include <stddef.h>
 #include <stdint.h>
 
-#ifdef Q3F_SINGLE_POSITION
+#ifdef Q3F_COMPACT
+#ifdef Q3F_TWO_POSITION
+#define Q3F_MAX_CTX    2u
+#else
 #define Q3F_MAX_CTX    1u
+#endif
 #define Q3F_HIDDEN     1024u
 #define Q3F_INTER      3072u
 #else
@@ -73,9 +82,15 @@ struct q3f_arena {
     float q_norm_w[Q3M_MAX_HEAD_DIM];
     float k_norm_w[Q3M_MAX_HEAD_DIM];
 
+#ifdef Q3F_TWO_POSITION
+    /* Four independently allocated regions; each holds seven layers of FP32 K/V. */
+    float *history[4];
+    int history_ready;
+#else
     /* KV cache: [layer][pos][kv_dim] */
     float k_cache[Q3M_MAX_LAYERS][Q3F_MAX_CTX][Q3F_MAX_KV_DIM];
     float v_cache[Q3M_MAX_LAYERS][Q3F_MAX_CTX][Q3F_MAX_KV_DIM];
+#endif
 
 #endif
 
@@ -86,7 +101,7 @@ struct q3f_arena {
 static inline float q3f_scale_for_shift(uint32_t raw_shift)
 {
     int32_t s = (int32_t)raw_shift;
-#ifdef Q3F_SINGLE_POSITION
+#ifdef Q3F_COMPACT
     return s < 0 ? (float)(UINT32_C(1) << (unsigned)-s) :
                    1.0f / (float)(UINT32_C(1) << (unsigned)s);
 #else
@@ -97,6 +112,9 @@ static inline float q3f_scale_for_shift(uint32_t raw_shift)
 static inline int q3f_load_index(struct q3f_arena *a, q3m_read_fn rd, void *ctx, uint64_t total_bytes)
 {
     if (!a || !rd) return Q3M_E_ARG;
+#ifdef Q3F_TWO_POSITION
+    a->history_ready = 0;
+#endif
     uint8_t hbuf[Q3M_V2_HDR_SIZE];
     int rc = q3m_read_exact(rd, ctx, 0, hbuf, Q3M_V2_HDR_SIZE);
     if (rc != Q3M_OK) return rc;
@@ -111,6 +129,9 @@ static inline int q3f_load_index(struct q3f_arena *a, q3m_read_fn rd, void *ctx,
         (a->hdr.num_heads % a->hdr.num_kv_heads) != 0)
         return Q3M_E_DIMS;
 
+#ifdef Q3F_TWO_POSITION
+    if (a->hdr.num_layers > 28 || 128u % a->hdr.head_dim) return Q3M_E_DIMS;
+#endif
     rc = q3m_validate_packed_directory(&a->hdr, rd, ctx);
     if (rc != Q3M_OK) return rc;
 
@@ -307,11 +328,57 @@ static inline int q3f_matvec(const struct q3m_tensor_desc *d, q3m_read_fn rd, vo
 #ifndef Q3F_SINGLE_POSITION
 static inline void q3f_rope_head(float *vec, uint32_t head_dim, uint32_t pos, float theta)
 {
+#ifdef Q3F_TWO_POSITION
+    (void)theta;
+    if (!pos) return;
+    /* Position-one RoPE, round-to-float cos/sin(1e6^(-2*i/128)). */
+    static const float cosine[64] = {
+        5.4030230587e-01f, 6.9250391454e-01f, 7.9645787449e-01f, 8.6617519536e-01f,
+        9.1239585965e-01f, 9.4281440031e-01f, 9.6273901351e-01f, 9.7575027073e-01f,
+        9.8423023447e-01f, 9.8974993353e-01f, 9.9333979904e-01f, 9.9567330204e-01f,
+        9.9718961074e-01f, 9.9817468493e-01f, 9.9881454744e-01f, 9.9923013554e-01f,
+        9.9950004167e-01f, 9.9967532675e-01f, 9.9978915916e-01f, 9.9986308214e-01f,
+        9.9991108735e-01f, 9.9994226146e-01f, 9.9996250552e-01f, 9.9997565172e-01f,
+        9.9998418865e-01f, 9.9998973239e-01f, 9.9999333240e-01f, 9.9999567018e-01f,
+        9.9999718829e-01f, 9.9999817413e-01f, 9.9999881431e-01f, 9.9999923004e-01f,
+        9.9999950000e-01f, 9.9999967531e-01f, 9.9999978915e-01f, 9.9999986308e-01f,
+        9.9999991109e-01f, 9.9999994226e-01f, 9.9999996251e-01f, 9.9999997565e-01f,
+        9.9999998419e-01f, 9.9999998973e-01f, 9.9999999333e-01f, 9.9999999567e-01f,
+        9.9999999719e-01f, 9.9999999817e-01f, 9.9999999881e-01f, 9.9999999923e-01f,
+        9.9999999950e-01f, 9.9999999968e-01f, 9.9999999979e-01f, 9.9999999986e-01f,
+        9.9999999991e-01f, 9.9999999994e-01f, 9.9999999996e-01f, 9.9999999998e-01f,
+        9.9999999998e-01f, 9.9999999999e-01f, 9.9999999999e-01f, 1.0000000000e+00f,
+        1.0000000000e+00f, 1.0000000000e+00f, 1.0000000000e+00f, 1.0000000000e+00f,
+    };
+    static const float sine[64] = {
+        8.4147098481e-01f, 7.2141411709e-01f, 6.0469401698e-01f, 4.9974046359e-01f,
+        4.0930892404e-01f, 3.3331817616e-01f, 2.7043223155e-01f, 2.1888674963e-01f,
+        1.7689218625e-01f, 1.4281130583e-01f, 1.1522171512e-01f, 9.2922955202e-02f,
+        7.4919157941e-02f, 6.0392866837e-02f, 4.8677508432e-02f, 3.9231826754e-02f,
+        3.1617506402e-02f, 2.5480209541e-02f, 2.0533807021e-02f, 1.6547415746e-02f,
+        1.3334819096e-02f, 1.0745871461e-02f, 8.6595350037e-03f, 6.9782492119e-03f,
+        5.6233836140e-03f, 4.5315681281e-03f, 3.6517331564e-03f, 2.9427229290e-03f,
+        2.3713714831e-03f, 1.9109518119e-03f, 1.5399259174e-03f, 1.2409374423e-03f,
+        9.9999983333e-04f, 8.0584210054e-04f, 6.4938158594e-04f, 5.2329909080e-04f,
+        4.2169649093e-04f, 3.3982082635e-04f, 2.7384196000e-04f, 2.2067340512e-04f,
+        1.7782794007e-04f, 1.4330125653e-04f, 1.1547819821e-04f, 9.3057203959e-05f,
+        7.4989420863e-05f, 6.0429638987e-05f, 4.8696752497e-05f, 3.9241897575e-05f,
+        3.1622776596e-05f, 2.5482967477e-05f, 2.0535250263e-05f, 1.6548170999e-05f,
+        1.3335214321e-05f, 1.0746078283e-05f, 8.6596432335e-06f, 6.9783058485e-06f,
+        5.6234132519e-06f, 4.5315836376e-06f, 3.6517412725e-06f, 2.9427271762e-06f,
+        2.3713737057e-06f, 1.9109529750e-06f, 1.5399265261e-06f, 1.2409377608e-06f,
+    };
+#endif
     uint32_t half = head_dim / 2u;
     for (uint32_t i = 0; i < half; ++i) {
+#ifdef Q3F_TWO_POSITION
+        uint32_t j = i * (128u / head_dim);
+        float c = cosine[j], s = sine[j];
+#else
         float freq = 1.0f / powf(theta, (float)(2u * i) / (float)head_dim);
         float angle = (float)pos * freq;
         float c = cosf(angle), s = sinf(angle);
+#endif
         float v0 = vec[i], v1 = vec[i + half];
         vec[i]        = v0 * c - v1 * s;
         vec[i + half] = v0 * s + v1 * c;
@@ -322,7 +389,7 @@ static inline void q3f_rope_head(float *vec, uint32_t head_dim, uint32_t pos, fl
 
 static inline float q3f_silu(float x)
 {
-#ifndef Q3F_SINGLE_POSITION
+#ifndef Q3F_COMPACT
     return x / (1.0f + expf(-x));
 #else
     if (x != x || x >= 20.0f) return x;
@@ -341,7 +408,28 @@ static inline float q3f_silu(float x)
 #endif
 }
 
-static inline int q3f_forward_token(struct q3f_arena *a, q3m_read_fn rd, void *ctx,
+#ifdef Q3F_TWO_POSITION
+#define Q3F_HISTORY_SLAB_BYTES (7u * 2u * Q3F_MAX_KV_DIM * sizeof(float))
+
+/* Softmax uses exp of a nonpositive finite difference. Reduce by ln(2)
+ * before the degree-eight Taylor series; preserve subnormal FP32 weights. */
+static inline float q3f_softmax_exp(float x)
+{
+    if (x <= -104.0f) return 0.0f;
+    const float ln2 = 0.6931471805599453f;
+    unsigned n = (unsigned)(-x / ln2);
+    float r = x + (float)n * ln2;
+    float term = 1.0f, poly = 1.0f;
+    for (unsigned k = 1; k <= 8; ++k) {
+        term *= r / (float)k;
+        poly += term;
+    }
+    if (n > 126) return (poly * q3f_float_bits((253u - n) << 23)) * 0x1p-126f;
+    return poly * q3f_float_bits((127u - n) << 23);
+}
+#endif
+
+static inline int q3f_forward_token_impl(struct q3f_arena *a, q3m_read_fn rd, void *ctx,
                                     uint32_t token, uint32_t pos, uint32_t *out_next_token)
 {
     if (!a || !rd || pos >= Q3F_MAX_CTX) return Q3M_E_BOUNDS;
@@ -388,27 +476,47 @@ static inline int q3f_forward_token(struct q3f_arena *a, q3m_read_fn rd, void *c
         }
 
         uint32_t kv_dim = NKV * HD;
+#ifdef Q3F_TWO_POSITION
+        float *past_k = a->history[l / 7u] + (l % 7u) * (2u * Q3F_MAX_KV_DIM);
+        float *past_v = past_k + Q3F_MAX_KV_DIM;
+        if (!pos) {
+            for (uint32_t i = 0; i < kv_dim; ++i) {
+                past_k[i] = a->k[i];
+                past_v[i] = a->v[i];
+            }
+        }
+        const float *keys[2] = {past_k, a->k};
+        const float *values[2] = {past_v, a->v};
+#else
         for (uint32_t i = 0; i < kv_dim; ++i) {
             a->k_cache[l][pos][i] = a->k[i];
             a->v_cache[l][pos][i] = a->v[i];
         }
 
-        float inv_sqrt_hd = 1.0f / sqrtf((float)HD);
+        const float (*keys)[Q3F_MAX_KV_DIM] = a->k_cache[l];
+        const float (*values)[Q3F_MAX_KV_DIM] = a->v_cache[l];
+#endif
+        float inv_sqrt_hd = 1.0f / __builtin_sqrtf((float)HD);
         for (uint32_t h = 0; h < NH; ++h) {
             const float *qh = a->q + h * HD;
             uint32_t kvh = h / KV_MUL;
             float max_att = -1e30f;
             for (uint32_t t = 0; t <= pos; ++t) {
-                const float *kh = a->k_cache[l][t] + kvh * HD;
+                const float *kh = keys[t] + kvh * HD;
                 float score = 0.0f;
                 for (uint32_t d = 0; d < HD; ++d) score += qh[d] * kh[d];
                 score *= inv_sqrt_hd;
+                if (!__builtin_isfinite(score)) return Q3M_E_FORMAT;
                 a->att[t] = score;
                 if (score > max_att) max_att = score;
             }
             float sum_exp = 0.0f;
             for (uint32_t t = 0; t <= pos; ++t) {
+#ifdef Q3F_TWO_POSITION
+                a->att[t] = q3f_softmax_exp(a->att[t] - max_att);
+#else
                 a->att[t] = expf(a->att[t] - max_att);
+#endif
                 sum_exp += a->att[t];
             }
             float inv_sum = 1.0f / sum_exp;
@@ -417,7 +525,7 @@ static inline int q3f_forward_token(struct q3f_arena *a, q3m_read_fn rd, void *c
             float *out_h = a->xb + h * HD;
             for (uint32_t d = 0; d < HD; ++d) out_h[d] = 0.0f;
             for (uint32_t t = 0; t <= pos; ++t) {
-                const float *vh = a->v_cache[l][t] + kvh * HD;
+                const float *vh = values[t] + kvh * HD;
                 float p = a->att[t];
                 for (uint32_t d = 0; d < HD; ++d) out_h[d] += p * vh[d];
             }
@@ -474,6 +582,23 @@ static inline int q3f_forward_token(struct q3f_arena *a, q3m_read_fn rd, void *c
     a->last_logit = best_logit * q3f_scale_for_shift(a->lm_head.shift);
     *out_next_token = best_id;
     return Q3M_OK;
+}
+
+static inline int q3f_forward_token(struct q3f_arena *a, q3m_read_fn rd, void *ctx,
+                                    uint32_t token, uint32_t pos, uint32_t *out_next_token)
+{
+#ifdef Q3F_TWO_POSITION
+    if (!a) return Q3M_E_ARG;
+    if (pos == 0) a->history_ready = 0;
+    if (pos > 1 || (pos == 1 && !a->history_ready)) return Q3M_E_BOUNDS;
+    for (uint32_t l = 0; l < a->hdr.num_layers; l += 7)
+        if (!a->history[l / 7]) return Q3M_E_ARG;
+#endif
+    int rc = q3f_forward_token_impl(a, rd, ctx, token, pos, out_next_token);
+#ifdef Q3F_TWO_POSITION
+    if (!pos && rc == Q3M_OK) a->history_ready = 1;
+#endif
+    return rc;
 }
 
 #endif /* AURORA_QWEN3_FULL_H */
