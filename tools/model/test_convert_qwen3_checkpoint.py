@@ -21,9 +21,9 @@ for name, shape in [
     SHAPES[f"model.layers.0.{name}.weight"] = shape
 
 
-def fixture(tied=True, first_value=None):
+def fixture(tied=True, first_value=None, shapes=None):
     header, payload, values = {}, bytearray(), {}
-    for name, shape in reversed(list(SHAPES.items())):
+    for name, shape in reversed(list((shapes or SHAPES).items())):
         count = shape[0] * (shape[1] if len(shape) == 2 else 1)
         # Halfway cases at shift 0 exercise ties-to-even on both signs.
         vector = ([127, -1.5, 2.5, -2.5, 0.5, -0.5, 3.5, -3.5])[:count]
@@ -79,6 +79,65 @@ class ConvertTest(unittest.TestCase):
                     self.assertEqual(shift, 8)
                 cursor += n
             self.assertEqual(cursor, size)
+
+    def test_v3_scale_planes_bf16_norms_and_tail(self):
+        shapes = dict(SHAPES)
+        for layer in (1, 2):
+            for name, shape in SHAPES.items():
+                if "layers.0." in name:
+                    shapes[name.replace("layers.0.", f"layers.{layer}.")] = shape
+        for tail in (0, 1, 2):
+            for tied in (False, True):
+                src, values = fixture(tied=tied, shapes=shapes)
+                out = io.BytesIO()
+                with patch("check_qwen3_checkpoint.expected_shapes", return_value=shapes):
+                    count, size = convert(io.BytesIO(src), out, version=3, bf16_tail_layers=tail)
+                data = out.getvalue()
+                self.assertEqual(struct.unpack_from("<8s8IQ2I", data),
+                                 (b"AURQ3V3\0", 3, 3, 2, 3, 3, 2, 2, 35 if tied else 36,
+                                  len(data), 1, tied))
+                names = [n for n in shapes if not (tied and n == "lm_head.weight")]
+                cursor = 56 + 32 * count
+                for i, name in enumerate(names):
+                    layer, role, rows, cols, encoding, offset, length = struct.unpack_from(
+                        "<HHIIIQQ", data, 56 + 32*i)
+                    self.assertEqual(offset, cursor)
+                    cursor += length
+                    preserve = len(shapes[name]) == 1 or 3 - tail <= layer < 3
+                    self.assertEqual(encoding, 2 if preserve else 1)
+                    payload = data[offset:cursor]
+                    if preserve:
+                        self.assertEqual(payload, b"".join(struct.pack("<f", x)[2:] for x in values[name]))
+                    else:
+                        self.assertEqual(length, 4*rows + rows*cols)
+                        scales = struct.unpack_from(f"<{rows}f", payload)
+                        for row, scale in enumerate(scales):
+                            raw = values[name][row*cols:(row+1)*cols]
+                            expected_scale = max(map(abs, raw)) / 127
+                            self.assertEqual(scale, struct.unpack("<f", struct.pack("<f", expected_scale))[0])
+                            quant = struct.unpack_from(f"<{cols}b", payload, 4*rows + row*cols)
+                            self.assertEqual(quant, tuple(round(x / scale) for x in raw))
+                self.assertEqual(cursor, size)
+
+    def test_v3_zero_rows_and_nonfinite_rejection(self):
+        src, _ = fixture()
+        n, = struct.unpack_from("<Q", src)
+        header = json.loads(src[8:8+n])
+        for name in ("model.embed_tokens.weight", "model.norm.weight"):
+            start = 8 + n + header[name]["data_offsets"][0]
+            modified = bytearray(src)
+            modified[start:start+2] = struct.pack("<H", 0x7f80)
+            with self.assertRaisesRegex(ValueError, "nonfinite"):
+                convert(io.BytesIO(modified), io.BytesIO(), version=3)
+        start = 8 + n + header["model.embed_tokens.weight"]["data_offsets"][0]
+        modified = bytearray(src)
+        modified[start:start+4] = bytes(4)
+        out = io.BytesIO()
+        convert(io.BytesIO(modified), out, version=3)
+        data = out.getvalue()
+        _, _, rows, _, _, offset, _ = struct.unpack_from("<HHIIIQQ", data, 56)
+        self.assertEqual(struct.unpack_from("<f", data, offset)[0], 1)
+        self.assertEqual(data[offset+4*rows:offset+4*rows+2], bytes(2))
 
     def test_preserve_files_and_clean_up_after_failure(self):
         with tempfile.TemporaryDirectory() as folder:
