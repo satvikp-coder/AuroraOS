@@ -65,6 +65,15 @@ int main(void)
     CHECK("start a timer for 24 hours -> 86400 s (the maximum)", is_start("start a timer for 24 hours", 86400));
     CHECK("start a timer for 1 second -> 1 s (the minimum)", is_start("start a timer for 1 second", 1));
     CHECK("case and punctuation are ignored", is_start("Start a 5 MIN timer!", 300));
+    CHECK("a decimal duration is not reinterpreted as a different integer",
+          P("timer 2.5 minutes", &CT).status != AS_ACTIONABLE);
+    CHECK("a leading decimal point is not dropped",
+          P("timer .5 minutes", &CT).status != AS_ACTIONABLE);
+    CHECK("digit separators and colon durations are not concatenated",
+          P("timer 1,5 minutes", &CT).status != AS_ACTIONABLE &&
+          P("timer 1:30 seconds", &CT).status != AS_ACTIONABLE);
+    CHECK("ordinary punctuation after the duration remains accepted",
+          is_start("Timer 25 minutes.", 1500));
     CHECK("'min' and 'mins' and 'hr' are units", is_start("timer 5 mins", 300) && is_start("timer 3 hr", 10800) && is_start("timer 7 sec", 7));
     CHECK("25 hours is out of range: rejected with the range reason, not clamped", ({ struct aura_intent o = P("start a 25 hour timer", &CT); o.kind == AK_TIMER && o.status == AS_REJECTED && o.reason == AR_RANGE && aura_validate(&o, &CT); }));
     CHECK("0 minutes is rejected", ({ struct aura_intent o = P("start a 0 minute timer", &CT); o.status == AS_REJECTED && o.reason == AR_RANGE; }));

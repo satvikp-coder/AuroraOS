@@ -47,7 +47,7 @@ def main():
     def key(k, d): return {"type": "key", "data": {"down": d, "key": {"type": "qcode", "data": k}}}
     def tap(k): q.cmd("input-send-event", events=[key(k, True), key(k, False)]); time.sleep(0.15)
     def typ(t):
-        for ch in t: tap("spc" if ch == " " else ch)
+        for ch in t: tap({" ": "spc", ".": "dot"}.get(ch, ch))
         time.sleep(0.5)
     def screen_now(): return (re.findall(r"shell: screen=(\w+)", log()) or [None])[-1]
     def shell_focus(): return (re.findall(r"shell: focus=(\w+)", log()) or [None])[-1]
@@ -92,6 +92,9 @@ def main():
     check("'start a 25 minute timer': Done with exactly 1500 seconds", r and r[3] == "1" and r[4] == "Done: Start 25 min timer" and wait_for(lambda: lines("shell: clock running secs=")[-1:] == ["shell: clock running secs=1500"], 10))
     r = say("cancel my timer"); check("cancel the 25 minute timer", r and r[3] == "1")
     n_run = len(running())
+    r = say("timer 2.5 minutes")
+    check("decimal input never starts a timer with concatenated digits",
+          r and r[3] != "1" and len(running()) == n_run)
     r = say("timer 25")
     check("'timer 25' (no unit) is NOT guessed: a clarification, nothing started", r and r[0] == "clarify" and "How long" in r[4] and len(running()) == n_run)
     r = say("start a timer")
