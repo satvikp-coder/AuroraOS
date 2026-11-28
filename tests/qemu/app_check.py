@@ -150,14 +150,22 @@ def main():
                     click(cx + cw // 2, cy + min(ch // 2, 40))
                     tap("5")
                     check("5 selects the five-minute preset", wait_for(lambda: any("clock preset=1" in l for l in user(clock_pid)), 15))
+                    def preset_feedback():
+                        return region(shot(), cx + 8, cy + 148, cx + 708, cy + 168)
+                    unsaved = preset_feedback()
                     tap("p")
                     check("P saves the selected preset", wait_for(lambda: any("clock saved preset=1" in l for l in user(clock_pid)), 15))
+                    check("SCREEN: saving changes the preset feedback", wait_for(lambda: preset_feedback() != unsaved, 10))
                     tap("s")
                     check("S starts the timer through SYS_TIMER", wait_for(lambda: any("clock timer started id=" in l for l in user(clock_pid)), 15))
                     check("the countdown advances while the timer runs", wait_for(lambda:
                           any(re.search(r"clock remaining seconds=29[0-9]$", l.rstrip()) for l in user(clock_pid)), 15))
                     tap("c")
                     check("C cancels and releases the timer", wait_for(lambda: any("clock cancelled" in l for l in user(clock_pid)), 15))
+                    tap("2")
+                    check("2 selects a different, unsaved preset", wait_for(lambda: any("clock preset=2" in l for l in user(clock_pid)), 15))
+                    check("SCREEN: changing preset clears the previous save feedback",
+                          wait_for(lambda: preset_feedback() == unsaved, 10))
                     tap("q")
                     check("Q exits Clock", wait_for(lambda: "apps: instance gone clock" in log(), 30))
     elif sc == "app-restart":
