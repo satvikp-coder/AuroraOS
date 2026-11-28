@@ -8,7 +8,9 @@
 #include <gfx.h>
 #include <input.h>
 #include <irq.h>
+#include <blk.h>
 #include <fs.h>
+#include <pin_store.h>
 #include <apps.h>
 #include <launch.h>
 #include <proc.h>
@@ -306,6 +308,17 @@ void shell_loop(struct input_state *in)
             space_store = 1;
         }
     } else console_puts("shell: settings store=none (changes last for this session only)\n");
+
+    if (blk_present()) {
+        struct pin_lock restored;
+        pin_init(&restored);
+        int status = pin_store_load(&restored, timersys_now_ms());
+        if (status != PIN_STORE_ABSENT) shell_pin_boot(&SH, status == PIN_STORE_OK ? &restored : 0);
+        console_puts(status == PIN_STORE_OK ? "shell: PIN restored; locked\n" :
+                     status == PIN_STORE_ABSENT ? "shell: PIN not enrolled\n" :
+                     status == PIN_STORE_INVALID ? "shell: PIN record invalid; locked\n" :
+                     "shell: PIN storage unreadable; locked\n");
+    }
 
     /* Grant audio playback capability to the shell principal (kernel context uses this for vsnd calls). */
     int ag = vsnd_grant_audio(PRINCIPAL_SHELL, AUDIO_CAP_PLAY);
