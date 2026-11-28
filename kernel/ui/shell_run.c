@@ -309,7 +309,9 @@ void shell_loop(struct input_state *in)
         }
     } else console_puts("shell: settings store=none (changes last for this session only)\n");
 
-    if (blk_present()) {
+    /* blk_present() also goes false after a device failure. An attached but
+     * unreadable disk must not look like a deliberately diskless boot. */
+    if (blk_get_info()->nodes_blk > 0) {
         struct pin_lock restored;
         pin_init(&restored);
         int status = pin_store_load(&restored, timersys_now_ms());
