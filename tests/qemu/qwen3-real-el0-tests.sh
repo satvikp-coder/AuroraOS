@@ -3,15 +3,25 @@
 set -eu
 profile=Q3F_SINGLE_POSITION
 if [ "${1-}" = --two-position ]; then profile=Q3F_TWO_POSITION; shift; fi
-[ "$#" -eq 1 ] || { echo "usage: $0 [--two-position] local-model.aurq3" >&2; exit 2; }
+[ "$#" -ge 1 ] && [ "$#" -le 2 ] || { echo "usage: $0 [--two-position] local-model.aurq3 [tokenizer.json]" >&2; exit 2; }
 model=$(realpath "$1")
 [ -f "$model" ] || exit 2
 root=$(CDPATH='' cd "$(dirname "$0")/../.." && pwd)
+tokenizer=
+if [ "$#" -eq 2 ]; then
+    tokenizer=$(realpath "$2")
+    [ -f "$tokenizer" ] || exit 2
+fi
 cd "$root"
 work=$(mktemp -d /tmp/aurora-qwen-real.XXXXXX)
 echo "Native model test artifacts: $work"
 
-aarch64-linux-gnu-gcc -O2 -D"$profile" -ffreestanding -fno-builtin -fno-math-errno \
+set --
+if [ -n "$tokenizer" ]; then
+    python3 tools/model/export_qwen3_pieces.py "$tokenizer" "$work/pieces.qtp"
+    set -- -DQ3F_CHECK_PIECES
+fi
+aarch64-linux-gnu-gcc -O2 "$@" -D"$profile" -ffreestanding -fno-builtin -fno-math-errno \
     -nostdlib -static -no-pie -Wall -Wextra -Werror -Wl,-T,tests/programs/user.ld \
     -Wl,-z,max-page-size=4096 -Wl,--build-id=none -I kernel/include \
     -o "$work/inferclient.elf" tests/programs/qwen3-real-el0.c
@@ -24,7 +34,9 @@ expected=$(sed -n 's/^qwen3_full: prefill 1 tokens .* first generated token=\([0
 [ -n "$expected" ] || { cat "$work/host.log"; exit 1; }
 
 "$work/mkafs" "$work/system.img" 2048 installer 0x7 inferclient.elf "$work/inferclient.elf"
-"$work/mkmodel" "$work/model.img" "qwen3:1=$model"
+set -- "qwen3:1=$model"
+if [ -n "$tokenizer" ]; then set -- "$@" "qwen3-pieces=$work/pieces.qtp"; fi
+"$work/mkmodel" "$work/model.img" "$@"
 long_test=0
 budget=360
 if [ "$profile" = Q3F_TWO_POSITION ]; then
@@ -82,6 +94,31 @@ if sys.argv[3] == "Q3F_TWO_POSITION":
         raise SystemExit(f"second position differs: host {host_result.groups()}, EL0 {guest_token[1]}, {second_logit}")
     print(f"Second position matched: token {guest_token[1]}, selected logit {second_logit:.8g}")
 PY_LOGIT
+if [ -n "$tokenizer" ]; then
+    python3 - "$work/pieces.qtp" "$log" "$expected" <<'PY_PIECE'
+from pathlib import Path
+import re
+import struct
+import sys
+
+table = Path(sys.argv[1]).read_bytes()
+log = Path(sys.argv[2]).read_text()
+token = int(sys.argv[3])
+count, = struct.unpack_from("<I", table, 8)
+if not 0 <= token < count:
+    raise SystemExit("next token has no published tokenizer piece")
+start, end = struct.unpack_from("<II", table, 12 + 4 * token)
+pool = 12 + 4 * (count + 1)
+piece = table[pool + (start & 0x7FFFFFFF):pool + (end & 0x7FFFFFFF)]
+checksum = 2166136261
+for byte in piece:
+    checksum = ((checksum ^ byte) * 16777619) & 0xFFFFFFFF
+for name, expected in (("bytes", len(piece)), ("special", start >> 31), ("hash", checksum)):
+    if re.search(rf"qwen-real: piece {name} {expected}$", log, re.MULTILINE) is None:
+        raise SystemExit(f"EL0 tokenizer piece {name} mismatch")
+print(f"EL0 decoded published tokenizer piece for token {token}: {piece!r}")
+PY_PIECE
+fi
 grep -Eq 'object 0 as PRINCIPAL_INFER: terminated with exit 0: PASS' "$log"
 grep -Eq 'no leaks: every page is back and no process remains: PASS' "$log"
 section=$(sed -n '/\[infer-test\] setup/,$p' "$log")
