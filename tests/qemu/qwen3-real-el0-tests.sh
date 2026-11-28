@@ -25,7 +25,13 @@ expected=$(sed -n 's/^qwen3_full: prefill 1 tokens .* first generated token=\([0
 
 "$work/mkafs" "$work/system.img" 2048 installer 0x7 inferclient.elf "$work/inferclient.elf"
 "$work/mkmodel" "$work/model.img" "qwen3:1=$model"
-AURORA_INFER_TEST=1 BUILD_DIR="$work/kernel" sh ./build.sh >"$work/build.log" 2>&1
+long_test=0
+budget=360
+if [ "$profile" = Q3F_TWO_POSITION ]; then
+    long_test=1
+    budget=450
+fi
+AURORA_INFER_TEST=1 AURORA_INFER_LONG_TEST="$long_test" BUILD_DIR="$work/kernel" sh ./build.sh >"$work/build.log" 2>&1
 
 log="$work/serial.log"
 : >"$log"
@@ -41,8 +47,6 @@ cleanup() { kill "$pid" 2>/dev/null || :; wait "$pid" 2>/dev/null || :; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-budget=360
-if [ "$profile" = Q3F_TWO_POSITION ]; then budget=900; fi
 deadline=$((start + budget))
 while kill -0 "$pid" 2>/dev/null && [ "$(date +%s)" -lt "$deadline" ]; do
     if grep -Eq 'Boot complete|KERNEL PANIC|SELFTEST FAILED' "$log"; then break; fi

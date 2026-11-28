@@ -88,6 +88,7 @@ if [ -n "$AURORA_MODEL_TEST" ]; then
 fi
 if [ -n "$AURORA_INFER_TEST" ]; then
     CFLAGS="$CFLAGS -DAURORA_INFER_TEST=1"      # EL0 int8 matvec over a model-volume tensor: needs a disk provisioned by tests/tools/mkafs with inferclient.elf (tests/qemu/infer-tests.sh)
+    if [ "$AURORA_INFER_LONG_TEST" = 1 ]; then CFLAGS="$CFLAGS -DAURORA_INFER_LONG_TEST=1"; fi
 fi
 if [ -n "$AURORA_SET_TEST" ]; then
     CFLAGS="$CFLAGS -DAURORA_SET_TEST=1"        # settings registry tests: need a disk provisioned by tests/tools/mkafs
