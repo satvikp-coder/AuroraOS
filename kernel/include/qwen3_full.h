@@ -216,24 +216,32 @@ static inline int q3f_v3_scores(const struct q3m_tensor_desc *d, q3m_read_fn rd,
     if (!d->rows || !cols || cols > Q3M_MAX_INTER) return Q3M_E_DIMS;
     uint32_t row_bytes = cols * width;
     uint64_t codes = d->offset + (bf16 ? 0 : (uint64_t)d->rows * 4u);
-    uint8_t scales[64 * 4];
+    enum { SCALE_ROWS = 64 };
+    uint8_t scales[SCALE_ROWS * 4];
+    uint32_t scale_base = 0, scale_count = 0;
     uint32_t batch = Q3M_CHUNK / row_bytes;
     if (!batch) batch = 1;
-    if (batch > 64) batch = 64;
     for (uint32_t row = 0; row < d->rows;) {
         uint32_t count = d->rows - row;
         if (count > batch) count = batch;
         int rc;
         if (!bf16) {
-            rc = q3m_read_exact(rd, ctx, d->offset + (uint64_t)row * 4u, scales, count * 4u);
-            if (rc != Q3M_OK) return rc;
+            if (row == scale_base + scale_count) {
+                scale_base = row;
+                scale_count = d->rows - row;
+                if (scale_count > SCALE_ROWS) scale_count = SCALE_ROWS;
+                rc = q3m_read_exact(rd, ctx, d->offset + (uint64_t)row * 4u, scales, scale_count * 4u);
+                if (rc != Q3M_OK) return rc;
+            }
+            uint32_t available = scale_base + scale_count - row;
+            if (count > available) count = available;
         }
         if (row_bytes <= Q3M_CHUNK) {
             rc = q3m_read_exact(rd, ctx, codes + (uint64_t)row * row_bytes, scratch, count * row_bytes);
             if (rc != Q3M_OK) return rc;
         }
         for (uint32_t b = 0; b < count; ++b) {
-            float scale = bf16 ? 1.0f : q3f_float_bits(q3m_le32(scales + 4u * b));
+            float scale = bf16 ? 1.0f : q3f_float_bits(q3m_le32(scales + 4u * (row - scale_base + b)));
             if (!__builtin_isfinite(scale) || scale <= 0.0f) return Q3M_E_FORMAT;
             float score = 0.0f;
             for (uint32_t col = 0; col < cols;) {
