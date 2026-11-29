@@ -1610,11 +1610,13 @@ int shell_is_locked(const struct shell *sh)
                   sh->pin.state == PIN_STATE_UNAVAILABLE);
 }
 
-void shell_pin_boot(struct shell *sh, const struct pin_lock *restored)
+void shell_pin_boot(struct shell *sh, const struct pin_lock *restored,
+                    int (*save_retry)(const struct pin_lock *, const struct pin_lock *))
 {
     if (!sh || sh->pin.state != PIN_STATE_UNSET) return;
-    if (restored && (restored->state == PIN_STATE_LOCKED || restored->state == PIN_STATE_LOCKOUT)) {
+    if (restored && save_retry && (restored->state == PIN_STATE_LOCKED || restored->state == PIN_STATE_LOCKOUT)) {
         sh->pin = *restored;
+        sh->pin_save_retry = save_retry;
         scpy(sh->pin_msg, sizeof sh->pin_msg,
              sh->pin.state == PIN_STATE_LOCKOUT ? "Too many attempts; locked out" : "Enter PIN to unlock");
     } else {
@@ -1960,9 +1962,20 @@ static int index_input(struct shell *sh, const struct input_event *e)
 
 static void pin_submit(struct shell *sh)
 {
-    int rc = pin_unlock(&sh->pin, sh->now_ms, sh->pin_buf, sh->pin_len);
+    pin_tick(&sh->pin, sh->now_ms);
+    struct pin_lock attempt = sh->pin;
+    int rc = pin_unlock(&attempt, sh->now_ms, sh->pin_buf, sh->pin_len);
     for (size_t i = 0; i < sizeof(sh->pin_buf); ++i) sh->pin_buf[i] = 0;
     sh->pin_len = 0;
+    int checked = rc == PIN_OK || rc == PIN_E_BAD_PIN ||
+                  (rc == PIN_E_LOCKOUT && sh->pin.state != PIN_STATE_LOCKOUT);
+    if (checked && sh->pin_save_retry && !sh->pin_save_retry(&sh->pin, &attempt)) {
+        pin_init(&sh->pin);
+        sh->pin.state = PIN_STATE_UNAVAILABLE;
+        scpy(sh->pin_msg, sizeof sh->pin_msg, "Could not save PIN retries");
+        return;
+    }
+    sh->pin = attempt;
     if (rc == PIN_OK) {
         sh->pin_msg[0] = 0;
         ui_modal_pop(&sh->fx);

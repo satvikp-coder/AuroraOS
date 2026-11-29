@@ -366,7 +366,8 @@ void shell_loop(struct input_state *in)
         struct pin_lock restored;
         pin_init(&restored);
         int status = pin_store_load(&restored, timersys_now_ms());
-        if (status != PIN_STORE_ABSENT) shell_pin_boot(&SH, status == PIN_STORE_OK ? &restored : 0);
+        if (status != PIN_STORE_ABSENT) shell_pin_boot(&SH, status == PIN_STORE_OK ? &restored : 0,
+                                                     pin_store_save_retry);
         console_puts(status == PIN_STORE_OK ? "shell: PIN restored; locked\n" :
                      status == PIN_STORE_ABSENT ? "shell: PIN not enrolled\n" :
                      status == PIN_STORE_INVALID ? "shell: PIN record invalid; locked\n" :

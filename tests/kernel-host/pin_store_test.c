@@ -8,7 +8,7 @@
 
 #define SECTORS 64u
 static uint8_t disk[SECTORS * BLK_SECTOR];
-static unsigned writes;
+static unsigned writes, fail_read_at;
 static int read_error, read_only;
 
 int blk_present(void) { return 1; }
@@ -19,7 +19,7 @@ int blk_flush(void) { return BLK_OK; }
 
 int blk_read(uint64_t s, void *b, uint32_t n)
 {
-    if (read_error) return BLK_EIO;
+    if (read_error || (fail_read_at && writes >= fail_read_at)) return BLK_EIO;
     if (s >= SECTORS || n > SECTORS - s) return BLK_ERANGE;
     memcpy(b, disk + s * BLK_SECTOR, n * BLK_SECTOR);
     return BLK_OK;
@@ -65,7 +65,30 @@ int main(void)
     CHECK(pin_store_load(&restored, 100) == PIN_STORE_OK && restored.state == PIN_STATE_LOCKED);
     CHECK(pin_unlock(&restored, 101, "4062", 4) == PIN_OK);
     CHECK(writes == before && fs_read(601, owned, 0, record, PIN_REC_BYTES) == FS_EBADID);
+    struct pin_lock attempt = restored;
+    CHECK(!pin_store_save_retry(&restored, &attempt) && writes == before);
     read_only = 0;
+
+    CHECK(pin_lock_now(&attempt) == PIN_OK && pin_unlock(&attempt, 102, "9999", 4) == PIN_E_BAD_PIN);
+    CHECK(pin_store_save_retry(&restored, &attempt));
+    CHECK(!pin_store_save_retry(&restored, &attempt)); /* stale pre-attempt state */
+    fs_unmount();
+    CHECK(fs_mount() == FS_OK);
+    CHECK(pin_store_load(&restored, 10) == PIN_STORE_OK && restored.failed_attempts == 1);
+    attempt = restored;
+    attempt.salt[0] ^= 1;
+    before = writes;
+    CHECK(!pin_store_save_retry(&restored, &attempt) && writes == before);
+
+    attempt = restored;
+    CHECK(pin_unlock(&attempt, 12, "4062", 4) == PIN_OK);
+    fail_read_at = writes + 2; /* allow the data and inode commits, fail the verification read */
+    CHECK(!pin_store_save_retry(&restored, &attempt));
+    fail_read_at = 0;
+    fs_unmount();
+    CHECK(fs_mount() == FS_OK);
+    CHECK(pin_store_load(&restored, 0) == PIN_STORE_OK && restored.failed_attempts == 0);
+    CHECK(restored.state == PIN_STATE_LOCKED); /* unverified unlock never carries over */
 
     pin_init(&restored);
     read_error = 1;

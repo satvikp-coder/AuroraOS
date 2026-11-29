@@ -82,6 +82,25 @@ int main(void)
     CHECK("import valid record starts LOCKED", pin_import(&pl2, rec, 5000) == PIN_OK && pl2.state == PIN_STATE_LOCKED);
     CHECK("imported record verifies PIN", pin_unlock(&pl2, 5100, "7777", 4) == PIN_OK && pl2.state == PIN_STATE_UNLOCKED);
 
+    pl.failed_attempts = PIN_MAX_ATTEMPTS + 2;
+    CHECK("cooldown record exports", pin_export(&pl, rec) == PIN_OK);
+    CHECK("boot reconstructs a four-second cooldown from the persisted count",
+          pin_import(&pl2, rec, 120) == PIN_OK && pl2.state == PIN_STATE_LOCKOUT &&
+          pl2.lockout_until_ms == 4120 && pl2.failed_attempts == PIN_MAX_ATTEMPTS + 2);
+    CHECK("right PIN refused before reconstructed deadline",
+          pin_unlock(&pl2, 4119, "7777", 4) == PIN_E_LOCKOUT);
+    CHECK("right PIN accepted at reconstructed deadline",
+          pin_unlock(&pl2, 4120, "7777", 4) == PIN_OK && pl2.failed_attempts == 0);
+    pl.failed_attempts = UINT32_MAX;
+    CHECK("saturated count exports and restores a bounded lockout",
+          pin_export(&pl, rec) == PIN_OK && pin_import(&pl2, rec, 100) == PIN_OK &&
+          pl2.lockout_until_ms == 100 + PIN_MAX_LOCK_MS);
+    CHECK("another failure cannot wrap the saturated retry counter",
+          pin_unlock(&pl2, 100 + PIN_MAX_LOCK_MS, "1111", 4) == PIN_E_LOCKOUT &&
+          pl2.failed_attempts == UINT32_MAX);
+    CHECK("restored deadline cannot wrap uptime arithmetic",
+          pin_import(&pl2, rec, UINT64_MAX - 1) == PIN_OK && pl2.lockout_until_ms == UINT64_MAX);
+
     rec[20] ^= 0x01;
     struct pin_lock pl_bad;
     pin_init(&pl_bad);

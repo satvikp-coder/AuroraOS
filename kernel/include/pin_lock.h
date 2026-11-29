@@ -2,7 +2,7 @@
  * kernel/include/pin_lock.h - Native PIN & session lock state machine (Issue #11).
  *
  * Pure C, freestanding, no allocation, no libc, no globals.
- * Uses salted SHA-256 verification and constant-time digest comparison (sha256_equal).
+ * Uses salted PBKDF2-HMAC-SHA256 and constant-time digest comparison (sha256_equal).
  * Enforces PIN length [4..8] ASCII digits, exponential lockout backoff after failed
  * attempts (up to PIN_MAX_ATTEMPTS = 5), monotonic clock backwards guard, and fail-closed
  * locked state until explicitly unlocked.
@@ -116,6 +116,15 @@ static inline int pin_lock_now(struct pin_lock *pl)
     return PIN_OK;
 }
 
+/* The stored count determines the full delay. Boot starts it on the new clock. */
+static inline uint64_t pin_retry_deadline(uint32_t attempts, uint64_t now_ms)
+{
+    uint32_t over = attempts - PIN_MAX_ATTEMPTS;
+    uint64_t delay = (uint64_t)PIN_BASE_LOCK_MS << (over < 6u ? over : 6u);
+    if (delay > PIN_MAX_LOCK_MS) delay = PIN_MAX_LOCK_MS;
+    return now_ms > UINT64_MAX - delay ? UINT64_MAX : now_ms + delay;
+}
+
 static inline int pin_unlock(struct pin_lock *pl,
                              uint64_t now_ms,
                              const char *digits,
@@ -139,14 +148,9 @@ static inline int pin_unlock(struct pin_lock *pl,
         return PIN_OK;
     }
 
-    pl->failed_attempts++;
+    if (pl->failed_attempts < UINT32_MAX) pl->failed_attempts++;
     if (pl->failed_attempts >= PIN_MAX_ATTEMPTS) {
-        uint32_t over = pl->failed_attempts - PIN_MAX_ATTEMPTS;
-        uint64_t dur = PIN_BASE_LOCK_MS;
-        for (uint32_t i = 0; i < over && i < 6u; ++i) dur *= 2u;
-        if (dur > PIN_MAX_LOCK_MS) dur = PIN_MAX_LOCK_MS;
-        uint64_t base = now_ms > pl->last_now_ms ? now_ms : pl->last_now_ms;
-        pl->lockout_until_ms = base + dur;
+        pl->lockout_until_ms = pin_retry_deadline(pl->failed_attempts, pl->last_now_ms);
         pl->state = PIN_STATE_LOCKOUT;
         return PIN_E_LOCKOUT;
     }
@@ -230,7 +234,7 @@ static inline int pin_import(struct pin_lock *pl, const uint8_t rec[PIN_REC_BYTE
     pl->failed_attempts = pin_get_le32(rec + 12);
     pl->last_now_ms = now_ms;
     if (pl->failed_attempts >= PIN_MAX_ATTEMPTS) {
-        pl->lockout_until_ms = now_ms + PIN_BASE_LOCK_MS;
+        pl->lockout_until_ms = pin_retry_deadline(pl->failed_attempts, now_ms);
         pl->state = PIN_STATE_LOCKOUT;
     } else {
         pl->lockout_until_ms = 0;
