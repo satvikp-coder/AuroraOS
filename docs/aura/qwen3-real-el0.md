@@ -1,9 +1,9 @@
 # Real-weight Qwen3 first-token probe in EL0
 
 The opt-in QEMU probe runs the published Qwen3-0.6B configuration through
-all 28 layers in an isolated userspace process. It reads quantized tensor
+all 28 layers in an isolated userspace process. It reads quantized tenso
 blocks from the verified model volume through SYS_MODEL and uses the tied
-embedding matrix for output logits. It reports the greedy next token after
+embedding matrix for output logits. It reports the greedy next token afte
 one input token, 151643.
 
 At position zero, each query head has one eligible key. Its attention
@@ -73,3 +73,21 @@ host result with selected-logit difference 3.77e-06. Boot and prefill took
 
 Unicode pretokenization, added tokens, chat templates, longer native context
 and Aura inference integration remain outside this profile.
+
+## Comparing V3 row reductions
+
+Run the two-position profile twice with the same local V3 model and QEMU
+configuration. Set MODEL to the path of the converted file.
+
+```sh
+sh tests/qemu/qwen3-real-el0-tests.sh --two-position "$MODEL"
+sh tests/qemu/qwen3-real-el0-tests.sh --neon --two-position "$MODEL"
+```
+
+The second command enables Advanced SIMD in the EL0 client's row-int8 dot
+product. Its eight-lane reduction changes the order of FP32 additions. Both
+profiles check the generated tokens and selected logits against the scala
+host. The NEON profile also exercises vector lengths, tails, and malformed
+weights before inference. Compare the reported boot-and-inference seconds
+over repeated alternating runs. This timing includes model verification and
+measures QEMU performance.

@@ -3,9 +3,11 @@
 set -eu
 usage()
 {
-    echo "usage: $0 [--two-position | --prompt TEXT EXPECTED_ID EXPECTED_ID] MODEL [tokenizer.json]" >&2
+    echo "usage: $0 [--neon] [--two-position | --prompt TEXT EXPECTED_ID EXPECTED_ID] MODEL [tokenizer.json]" >&2
     exit 2
 }
+neon=0
+if [ "${1-}" = --neon ]; then neon=1; shift; fi
 profile=Q3F_SINGLE_POSITION
 prompt=
 case "${1-}" in
@@ -47,6 +49,7 @@ if [ -n "$tokenizer" ]; then
         set -- "$@" -DQ3F_CHECK_PROMPT
     fi
 fi
+if [ "$neon" = 1 ]; then set -- "$@" -DQ3F_EL0_NEON; fi
 aarch64-linux-gnu-gcc -O2 "$@" -D"$profile" -ffreestanding -fno-builtin -fno-math-errno \
     -nostdlib -static -no-pie -Wall -Wextra -Werror -Wl,-T,tests/programs/user.ld \
     -Wl,-z,max-page-size=4096 -Wl,--build-id=none -I kernel/include \
@@ -99,6 +102,7 @@ while kill -0 "$pid" 2>/dev/null && [ "$(date +%s)" -lt "$deadline" ]; do
 done
 tail -25 "$log"
 grep -q 'Boot complete' "$log"
+if [ "$neon" = 1 ]; then grep -q 'qwen-real: NEON row-dot smoke passed' "$log"; fi
 grep -q 'qwen-real: verified 28-layer model index' "$log"
 grep -Eq "qwen-real: next token $expected[[:space:]]*$" "$log"
 python3 - "$work/host.log" "$log" "$verify_profile" <<'PY_LOGIT'
