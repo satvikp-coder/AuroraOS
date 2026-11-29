@@ -178,6 +178,7 @@ struct shell {
     char set_lab[SHELL_SET_ROWS][56];   /* displayed row label per row */
     /* PIN lock screen (compositor-owned modal overlay; blocks underlying UI while locked). */
     struct pin_lock pin;
+    int (*pin_save_retry)(const struct pin_lock *prior, const struct pin_lock *next);
     char pin_buf[PIN_MAX_LEN + 1];
     uint8_t pin_len;
     char pin_dots[PIN_MAX_LEN + 1];
@@ -252,8 +253,9 @@ int  shell_mic_stop(struct shell *sh);
 void shell_mic_owner_gone(struct shell *sh, uint32_t pid, uint64_t gen);
 int  shell_pin_set(struct shell *sh, const uint8_t salt[PIN_SALT_LEN], const char *digits, size_t len);
 int  shell_pin_lock(struct shell *sh);
-/* Boot only: activate a verified record or, with NULL, lock on a storage error. */
-void shell_pin_boot(struct shell *sh, const struct pin_lock *restored);
+/* Boot only: activate a verified record with a durable retry writer, or enter the unavailable lock. */
+void shell_pin_boot(struct shell *sh, const struct pin_lock *restored,
+                    int (*save_retry)(const struct pin_lock *, const struct pin_lock *));
 int  shell_is_locked(const struct shell *sh);
 int  shell_mic_prompt_open(struct shell *sh, uint32_t principal, uint32_t pid, uint64_t gen, const char *requester_name);
 enum mic_request_result { MIC_REQUEST_DENIED, MIC_REQUEST_PENDING, MIC_REQUEST_ALLOWED };

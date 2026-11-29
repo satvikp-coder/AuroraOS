@@ -14,6 +14,18 @@ static int passed, failed;
 static uint8_t *base, *pix;
 static struct gfx_surface S;
 static struct shell sh;
+static unsigned pin_save_calls;
+static uint32_t pin_saved_count;
+static int pin_store_ok;
+
+static int save_pin_retry(const struct pin_lock *prior, const struct pin_lock *next)
+{
+    pin_save_calls++;
+    if (!shell_is_locked(&sh) || prior->failed_attempts != pin_saved_count || !pin_store_ok)
+        return 0;
+    pin_saved_count = next->failed_attempts;
+    return 1;
+}
 
 static void surf(void) { memset(base, 0xA5, GUARD * 2 + W * H * 4); pix = base + GUARD; S = (struct gfx_surface){ pix, (uint64_t)W * H * 4, W, H, W * 4, GFX_FMT_XRGB8888 }; }
 static int guards_ok(void) { for (uint32_t i = 0; i < GUARD; i++) if (base[i] != 0xA5 || pix[W * H * 4 + i] != 0xA5) return 0; return 1; }
@@ -358,7 +370,7 @@ int main(void)
 
     /* Boot lock must contain input even when the enrolled record is unreadable. */
     shell_init(&sh, 1024, 768);
-    shell_pin_boot(&sh, 0);
+    shell_pin_boot(&sh, 0, 0);
     CHECK("missing PIN data after a storage error locks with an explicit message",
           shell_is_locked(&sh) && strcmp(sh.pin_msg, "PIN data unavailable") == 0);
     CHECK("unavailable credentials have no entry or unlock control",
@@ -395,13 +407,34 @@ int main(void)
     CHECK("an unlocked session exports a credential that imports locked",
           pin_export(&sh.pin, pin_record) == PIN_OK &&
           pin_import(&restored, pin_record, 0) == PIN_OK);
-    shell_init(&sh, 1024, 768);
-    shell_pin_boot(&sh, &restored);
+    fresh();
+    shell_pin_boot(&sh, &restored, save_pin_retry);
+    text(good_pin); enter();
+    CHECK("correct PIN on a failed durable store leaves the session locked",
+          shell_is_locked(&sh) && sh.pin.state == PIN_STATE_UNAVAILABLE && pin_save_calls == 1 &&
+          strcmp(sh.pin_msg, "Could not save PIN retries") == 0 && shell_find(&sh, SID_PIN_UNLOCK) < 0);
+    text(good_pin); enter();
+    CHECK("retry cannot bypass an unverified store", shell_is_locked(&sh) && pin_save_calls == 1);
+
+    fresh();
+    pin_store_ok = 1;
+    pin_save_calls = 0;
+    shell_pin_boot(&sh, &restored, save_pin_retry);
     CHECK("restored credential locks the fresh shell and presents the modal",
           shell_is_locked(&sh) && shell_find(&sh, SID_PIN_UNLOCK) >= 0);
-    for (int i = 0; i < 4; i++) shell_handle(&sh, &((struct input_event){ .kind = IN_TEXT, .ch = good_pin[i] }));
-    shell_handle(&sh, &((struct input_event){ .kind = IN_KEY_DOWN, .key = KEY_ENTER }));
-    CHECK("restored PIN unlocks through shell input", !shell_is_locked(&sh));
+    text("123"); enter();
+    CHECK("an incomplete PIN entry does not consume a verified attempt", pin_save_calls == 0);
+    for (unsigned i = 0; i < PIN_MAX_ATTEMPTS; i++) { text("9999"); enter(); }
+    CHECK("wrong PINs commit every retry before entering cooldown",
+          sh.pin.state == PIN_STATE_LOCKOUT && pin_saved_count == PIN_MAX_ATTEMPTS &&
+          pin_save_calls == PIN_MAX_ATTEMPTS);
+    text(good_pin); enter();
+    CHECK("an entry during active cooldown does not write or unlock",
+          shell_is_locked(&sh) && pin_save_calls == PIN_MAX_ATTEMPTS);
+    shell_tick(&sh, PIN_BASE_LOCK_MS);
+    text(good_pin); enter();
+    CHECK("correct PIN unlocks only after the verified counter reset",
+          !shell_is_locked(&sh) && pin_save_calls == PIN_MAX_ATTEMPTS + 1 && pin_saved_count == 0);
 
     /* Explicit re-lock works */
     CHECK("shell_pin_lock re-locks", shell_pin_lock(&sh) == PIN_OK && shell_is_locked(&sh));

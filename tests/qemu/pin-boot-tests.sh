@@ -45,18 +45,21 @@ PY
 boot() {
     scenario=$1
     image=$2
+    drive_options=${3:-}
     qemu-system-aarch64 -machine virt,highmem=off -cpu cortex-a53 -smp 1 -m 256M \
         -kernel "$OUT/kernel/kernel.bin" -display none -monitor none -serial "file:$OUT/$scenario.log" \
         -qmp "unix:$OUT/$scenario.sock,server=on,wait=off" \
         -global virtio-mmio.force-legacy=false -device ramfb \
         -device virtio-keyboard-device -device virtio-tablet-device \
-        -drive "file=$OUT/$image,if=none,format=raw,id=d0" -device virtio-blk-device,drive=d0 &
+        -drive "file=$OUT/$image,if=none,format=raw,id=d0$drive_options" -device virtio-blk-device,drive=d0 &
     QPID=$!
     python3 "$SCRIPT_DIR/pin_boot_check.py" "$OUT" "$scenario"
     stop_qemu
 }
 
 boot first valid.img
+boot threshold valid.img
 boot restart valid.img
+boot readonly valid.img ",readonly=on"
 boot corrupt corrupt.img
-echo "pin-boot-tests: 3 scenarios passed"
+echo "pin-boot-tests: 5 scenarios passed"
