@@ -429,6 +429,16 @@ static inline float q3f_softmax_exp(float x)
 }
 #endif
 
+#if defined(Q3F_SINGLE_POSITION) || defined(Q3F_TWO_POSITION)
+static inline void q3f_repeat_value_heads(float *output, const float *value,
+                                           uint32_t heads, uint32_t width, uint32_t group)
+{
+    for (uint32_t head = 0; head < heads; ++head)
+        for (uint32_t i = 0; i < width; ++i)
+            output[head * width + i] = value[(head / group) * width + i];
+}
+#endif
+
 static inline int q3f_forward_token_impl(struct q3f_arena *a, q3m_read_fn rd, void *ctx,
                                     uint32_t token, uint32_t pos, uint32_t *out_next_token)
 {
@@ -455,21 +465,26 @@ static inline int q3f_forward_token_impl(struct q3f_arena *a, q3m_read_fn rd, vo
         /* At position zero each causal head has exactly one value.
          * Its softmax weight is one, independent of Q/K or their rotation. */
         if ((rc = q3f_matvec(&L->v_proj, rd, ctx, a->read_buf, a->xb, a->v)) != Q3M_OK) return rc;
-        for (uint32_t head = 0; head < NH; ++head)
-            for (uint32_t d = 0; d < HD; ++d)
-                a->xb[head * HD + d] = a->v[(head / KV_MUL) * HD + d];
+        q3f_repeat_value_heads(a->xb, a->v, NH, HD, KV_MUL);
 #else
-        if ((rc = q3f_matvec(&L->q_proj, rd, ctx, a->read_buf, a->xb, a->q)) != Q3M_OK) return rc;
+#ifdef Q3F_TWO_POSITION
+        /* The first position stores K/V for the later token. One valid
+         * attention value makes the first position independent of Q. */
+        if (pos) {
+#endif
+            if ((rc = q3f_matvec(&L->q_proj, rd, ctx, a->read_buf, a->xb, a->q)) != Q3M_OK) return rc;
+            if ((rc = q3f_read_vec(&L->q_norm, rd, ctx, a->read_buf, a->q_norm_w, HD)) != Q3M_OK) return rc;
+            for (uint32_t h = 0; h < NH; ++h) {
+                q3f_rmsnorm(a->q + h * HD, a->q + h * HD, a->q_norm_w, HD);
+                q3f_rope_head(a->q + h * HD, HD, pos, 1000000.0f);
+            }
+#ifdef Q3F_TWO_POSITION
+        }
+#endif
         if ((rc = q3f_matvec(&L->k_proj, rd, ctx, a->read_buf, a->xb, a->k)) != Q3M_OK) return rc;
         if ((rc = q3f_matvec(&L->v_proj, rd, ctx, a->read_buf, a->xb, a->v)) != Q3M_OK) return rc;
-
-        if ((rc = q3f_read_vec(&L->q_norm, rd, ctx, a->read_buf, a->q_norm_w, HD)) != Q3M_OK) return rc;
         if ((rc = q3f_read_vec(&L->k_norm, rd, ctx, a->read_buf, a->k_norm_w, HD)) != Q3M_OK) return rc;
 
-        for (uint32_t h = 0; h < NH; ++h) {
-            q3f_rmsnorm(a->q + h * HD, a->q + h * HD, a->q_norm_w, HD);
-            q3f_rope_head(a->q + h * HD, HD, pos, 1000000.0f);
-        }
         for (uint32_t h = 0; h < NKV; ++h) {
             q3f_rmsnorm(a->k + h * HD, a->k + h * HD, a->k_norm_w, HD);
             q3f_rope_head(a->k + h * HD, HD, pos, 1000000.0f);
@@ -496,41 +511,47 @@ static inline int q3f_forward_token_impl(struct q3f_arena *a, q3m_read_fn rd, vo
         const float (*keys)[Q3F_MAX_KV_DIM] = a->k_cache[l];
         const float (*values)[Q3F_MAX_KV_DIM] = a->v_cache[l];
 #endif
-        float inv_sqrt_hd = 1.0f / __builtin_sqrtf((float)HD);
-        for (uint32_t h = 0; h < NH; ++h) {
-            const float *qh = a->q + h * HD;
-            uint32_t kvh = h / KV_MUL;
-            float max_att = 0.0f;
-            for (uint32_t t = 0; t <= pos; ++t) {
-                const float *kh = keys[t] + kvh * HD;
-                float score = 0.0f;
-                for (uint32_t d = 0; d < HD; ++d) score += qh[d] * kh[d];
-                score *= inv_sqrt_hd;
-                if (!__builtin_isfinite(score)) return Q3M_E_FORMAT;
-                a->att[t] = score;
-                if (t == 0 || score > max_att) max_att = score;
-            }
-            float sum_exp = 0.0f;
-            for (uint32_t t = 0; t <= pos; ++t) {
 #ifdef Q3F_TWO_POSITION
-                a->att[t] = q3f_softmax_exp(a->att[t] - max_att);
-#else
-                a->att[t] = expf(a->att[t] - max_att);
+        if (!pos) {
+            q3f_repeat_value_heads(a->xb, a->v, NH, HD, KV_MUL);
+        } else
 #endif
-                sum_exp += a->att[t];
-            }
-            float inv_sum = 1.0f / sum_exp;
-            for (uint32_t t = 0; t <= pos; ++t) a->att[t] *= inv_sum;
+        {
+            float inv_sqrt_hd = 1.0f / __builtin_sqrtf((float)HD);
+            for (uint32_t h = 0; h < NH; ++h) {
+                const float *qh = a->q + h * HD;
+                uint32_t kvh = h / KV_MUL;
+                float max_att = 0.0f;
+                for (uint32_t t = 0; t <= pos; ++t) {
+                    const float *kh = keys[t] + kvh * HD;
+                    float score = 0.0f;
+                    for (uint32_t d = 0; d < HD; ++d) score += qh[d] * kh[d];
+                    score *= inv_sqrt_hd;
+                    if (!__builtin_isfinite(score)) return Q3M_E_FORMAT;
+                    a->att[t] = score;
+                    if (t == 0 || score > max_att) max_att = score;
+                }
+                float sum_exp = 0.0f;
+                for (uint32_t t = 0; t <= pos; ++t) {
+#ifdef Q3F_TWO_POSITION
+                    a->att[t] = q3f_softmax_exp(a->att[t] - max_att);
+#else
+                    a->att[t] = expf(a->att[t] - max_att);
+#endif
+                    sum_exp += a->att[t];
+                }
+                float inv_sum = 1.0f / sum_exp;
+                for (uint32_t t = 0; t <= pos; ++t) a->att[t] *= inv_sum;
 
-            float *out_h = a->xb + h * HD;
-            for (uint32_t d = 0; d < HD; ++d) out_h[d] = 0.0f;
-            for (uint32_t t = 0; t <= pos; ++t) {
-                const float *vh = values[t] + kvh * HD;
-                float p = a->att[t];
-                for (uint32_t d = 0; d < HD; ++d) out_h[d] += p * vh[d];
+                float *out_h = a->xb + h * HD;
+                for (uint32_t d = 0; d < HD; ++d) out_h[d] = 0.0f;
+                for (uint32_t t = 0; t <= pos; ++t) {
+                    const float *vh = values[t] + kvh * HD;
+                    float p = a->att[t];
+                    for (uint32_t d = 0; d < HD; ++d) out_h[d] += p * vh[d];
+                }
             }
         }
-
 #endif
 
         if ((rc = q3f_matvec(&L->o_proj, rd, ctx, a->read_buf, a->xb, a->xb2)) != Q3M_OK) return rc;
