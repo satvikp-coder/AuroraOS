@@ -54,6 +54,8 @@ int vsnd_capture_release(struct cap_handle handle, struct cap_owner owner);
 int vsnd_playback_selftest(void);
 #endif
 #ifdef AURORA_SND_RX_TEST
-int vsnd_capture_selftest(int (*present_indicator)(int listening));
+struct proc;
+typedef int (*vsnd_test_indicator)(int listening, struct cap_owner owner, uint32_t pid);
+int vsnd_capture_selftest(vsnd_test_indicator present_indicator, struct proc *test_client);
 #endif
 #endif

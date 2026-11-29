@@ -266,11 +266,11 @@ static void present(void)
 }
 
 #ifdef AURORA_SND_RX_TEST
-int shell_present_capture_probe(int listening)
+int shell_present_capture_probe(int listening, struct cap_owner owner, uint32_t pid)
 {
     const struct gfx_surface *surface = gfx_get_surface();
     if (!up || !surface) return 0;
-    int rc = listening ? shell_mic_begin(&SH, PRINCIPAL_SHELL, 0, 1) : shell_mic_stop(&SH);
+    int rc = listening ? shell_mic_begin(&SH, owner.principal, pid, owner.generation) : shell_mic_stop(&SH);
     if (rc != MIC_OK) return 0;
     if (shell_draw(&SH, surface) != GFX_OK || (shell_find(&SH, 0xF611u) >= 0) != listening) {
         if (listening) (void)shell_mic_stop(&SH);

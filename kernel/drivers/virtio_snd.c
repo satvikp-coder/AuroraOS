@@ -682,9 +682,9 @@ static int capture_command(size_t request)
     return rc;
 }
 
-static int capture_probe(int (*present_indicator)(int listening))
+static int capture_probe(vsnd_test_indicator present_indicator, struct proc *client, struct cap_owner owner)
 {
-    if (!vsnd_check_audio_cap(proc_current_principal_or(PRINCIPAL_SHELL), AUDIO_CAP_RECORD)) return VSND_EPERM;
+    if (!vsnd_check_audio_cap(owner.principal, AUDIO_CAP_RECORD)) return VSND_EPERM;
     if (!live) return SND_ENODEV;
     struct sq *q = &Q[VIRTIO_SND_VQ_RX];
     if (q->vq.qn < 2u * RX_SLOTS) return SND_EPROTO;
@@ -697,7 +697,7 @@ static int capture_probe(int (*present_indicator)(int listening))
     };
     uintptr_t page = pmm_alloc_page();
     if (!page) return SND_ENOMEM;
-    const struct cap_owner owner = {PRINCIPAL_SHELL, 1};
+    uint32_t pid = client ? (uint32_t)client->pid : 0;
     struct cap_handle handle;
     int rc = vsnd_capture_open(owner, stream, &handle);
     if (rc != CAP_OK) { pmm_free_page(page); return SND_EPROTO; }
@@ -709,6 +709,12 @@ static int capture_probe(int (*present_indicator)(int listening))
         pmm_free_page(page);
         return SND_EPROTO;
     }
+    if (client) {
+        /* Kernel-issued handle at the fixture ELF entry point; the owner is
+         * the actual process instance throughout the whole transfer. */
+        client->ctx.x[0] = handle.slot;
+        client->ctx.x[1] = handle.serial;
+    }
     int indicated = 0;
     uint8_t *req = (uint8_t *)(ctrl_page + OFF_REQ);
     rc = capture_command(vsnd_enc_pcm_set_params(req, VSND_SETP_SIZE, &params, &info[stream], cfg.streams));
@@ -716,7 +722,7 @@ static int capture_probe(int (*present_indicator)(int listening))
     rc = capture_command(vsnd_enc_pcm_hdr(req, VSND_PCM_HDR_SIZE, VIRTIO_SND_R_PCM_PREPARE, stream, cfg.streams));
     if (rc != SND_OK) goto fail;
 
-    if (!present_indicator || !present_indicator(1)) { rc = SND_EPROTO; goto fail; }
+    if (!present_indicator || !present_indicator(1, owner, pid)) { rc = SND_EPROTO; goto fail; }
     indicated = 1;
     /* Keep multiple periods resident so the host callback can fill another
      * period while the guest processes and replenishes a completed chain. */
@@ -759,19 +765,35 @@ static int capture_probe(int (*present_indicator)(int listening))
                 goto fail;
             }
         }
-        if (capture_rx_take(&capture_transport, owner, handle, samples, RX_PERIOD / 2u, &id) != CAP_OK) {
-            rc = SND_EPROTO;
-            goto fail;
+        if (client) {
+            id = capture_transport.staged_head;
+            /* Leave the stage intact until the real SYS_AUDIO read completes. */
+            uint64_t slice_start = timer_count();
+            do {
+                if (client->state != PROC_READY || timer_count() - slice_start > ms_ticks(500)) {
+                    rc = SND_EPROTO;
+                    goto fail;
+                }
+                (void)sched_run_slice(2);
+            } while (capture_transport.staged_ready && client->state == PROC_READY);
+            if (client->state == PROC_TERMINATED && !client->exit_code && !capture_transport.staged_ready)
+                break;
+            if (client->state != PROC_READY || capture_transport.staged_ready) { rc = SND_EPROTO; goto fail; }
+        } else {
+            if (capture_rx_take(&capture_transport, owner, handle, samples, RX_PERIOD / 2u, &id) != CAP_OK) {
+                rc = SND_EPROTO;
+                goto fail;
+            }
+            for (unsigned i = 0; i < RX_PERIOD / 2u; i++) {
+                int sample = samples[i];
+                if (sample < low) low = sample;
+                if (sample > high) high = sample;
+                positive += sample == 0x1234;
+                negative += sample == -0x1234;
+            }
+            if (positive >= 64 && negative >= 64) break;
         }
         uintptr_t slot = page + (id / 2u) * RX_SLOT_BYTES;
-        for (unsigned i = 0; i < RX_PERIOD / 2u; i++) {
-            int sample = samples[i];
-            if (sample < low) low = sample;
-            if (sample > high) high = sample;
-            positive += sample == 0x1234;
-            negative += sample == -0x1234;
-        }
-        if (positive >= 64 && negative >= 64) break;
         if (submitted < 100u) {
             if (capture_submit(q, slot, id) != VQ_OK) { rc = SND_EPROTO; goto fail; }
             submitted++;
@@ -782,7 +804,12 @@ static int capture_probe(int (*present_indicator)(int listening))
     /* Revoke before consuming any remaining completions. The device stays
      * running just long enough to return the published buffers; none are reposted. */
     unsigned pending = q->vq.outstanding;
-    if (vsnd_revoke_audio(owner.principal) != 1) { rc = SND_EPROTO; goto fail; }
+    if (client) {
+        struct cap_session *session = cap_table_session(&capture_sessions, handle);
+        if (!pending || !session || session->state != CAP_REVOKED ||
+            vsnd_check_audio_cap(owner.principal, AUDIO_CAP_RECORD)) { rc = SND_EPROTO; goto fail; }
+        console_puts("sound capture exit revoked EL0 owner\n");
+    } else if (vsnd_revoke_audio(owner.principal) != 1) { rc = SND_EPROTO; goto fail; }
     uint64_t drain_start = timer_count();
     while (q->vq.outstanding) {
         if (rd(VIO_R_STATUS) & (VIO_ST_NEEDS_RESET | VIO_ST_FAILED) ||
@@ -798,8 +825,9 @@ static int capture_probe(int (*present_indicator)(int listening))
         vsnd_capture_release(handle, owner) != CAP_OK) { rc = SND_EPROTO; goto fail; }
     capture_transport = (struct capture_rx){0};
     pmm_free_page(page);
-    if (!present_indicator(0)) return SND_EPROTO;
+    if (!present_indicator(0, owner, pid)) return SND_EPROTO;
     console_puts("sound capture revoked and drained periods="); console_dec(pending); console_puts("\n");
+    if (client) return SND_OK;
     console_puts("sound capture signed range magnitude -"); console_dec((unsigned)-low);
     console_puts(" to "); console_dec((unsigned)high);
     console_puts("; expected sample counts "); console_dec(positive);
@@ -810,7 +838,7 @@ fail:
     /* A published RX descriptor may be visible even before its notification.
      * Reset and confirm that DMA has stopped before freeing any of its memory. */
     if (release_pcm_page(page, 1)) {
-        if (indicated) (void)present_indicator(0);
+        if (indicated) (void)present_indicator(0, owner, pid);
         struct cap_session *session = cap_table_session(&capture_sessions, handle);
         if (session) {
             cap_revoke(session);
@@ -821,13 +849,19 @@ fail:
     return rc;
 }
 
-int vsnd_capture_selftest(int (*present_indicator)(int listening))
+int vsnd_capture_selftest(vsnd_test_indicator present_indicator, struct proc *client)
 {
-    if (capture_probe(present_indicator) != VSND_EPERM) return SND_EPROTO;
-    if (vsnd_grant_audio(PRINCIPAL_SHELL, AUDIO_CAP_RECORD) != 0) return VSND_EPERM;
-    int rc = capture_probe(present_indicator);
-    (void)vsnd_revoke_audio(PRINCIPAL_SHELL);
-    if (capture_probe(present_indicator) != VSND_EPERM) return SND_EPROTO;
+    struct cap_owner owner = {PRINCIPAL_SHELL, 1};
+    if (client) {
+        if (client->state != PROC_READY || !principal_assignable(client->principal) || !client->gen)
+            return SND_EPROTO;
+        owner = (struct cap_owner){client->principal, client->gen};
+    }
+    if (capture_probe(present_indicator, client, owner) != VSND_EPERM) return SND_EPROTO;
+    if (vsnd_grant_audio(owner.principal, AUDIO_CAP_RECORD) != 0) return VSND_EPERM;
+    int rc = capture_probe(present_indicator, client, owner);
+    (void)vsnd_revoke_audio(owner.principal);
+    if (capture_probe(present_indicator, client, owner) != VSND_EPERM) return SND_EPROTO;
     return rc;
 }
 #endif
