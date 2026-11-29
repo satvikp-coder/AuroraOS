@@ -10,7 +10,12 @@
  *   --corrupt-header     flip one bit in the header's own digest (byte 100); the magic is untouched, so the device is still identified as a model volume
  * Build: cc -std=c11 -Wall -Wextra -O1 -I kernel/include -o mkmodel tests/tools/mkmodel.c kernel/fs/modelstore.c kernel/crypto/sha256.c
  */
+#define _POSIX_C_SOURCE 200809L
+#define _FILE_OFFSET_BITS 64
 #include <stdio.h>
+#include <unistd.h>
+#include <sys/stat.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <modelstore.h>
@@ -20,6 +25,40 @@ static void p32(uint8_t *p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (ui
 static void p64(uint8_t *p, uint64_t v) { for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (8 * i)); }
 static void digest(const void *d, size_t n, uint8_t out[32]) { struct sha256 c; sha256_init(&c); sha256_update(&c, d, n); sha256_final(&c, out); }
 static int usage(void) { fprintf(stderr, "usage: mkmodel [--corrupt-object N] [--corrupt-header] out.img name[:kind]=file [name[:kind]=file ...]\n"); return 2; }
+
+/* Append one object and hash the exact bytes written. The table is backfilled
+ * only after all objects have been copied to the private output file. */
+static int copy_object(FILE *dst, const char *path, uint8_t *entry, uint64_t *next)
+{
+    FILE *src = fopen(path, "rb");
+    if (!src) { perror(path); return -1; }
+    struct sha256 hash;
+    sha256_init(&hash);
+    uint8_t chunk[64 * 1024];
+    uint64_t size = 0;
+    uint64_t limit = (MS_MAX_TOTAL_SECTORS - *next) * MS_SECTOR;
+    size_t n;
+    int rc = -1;
+    while ((n = fread(chunk, 1, sizeof(chunk), src)) != 0) {
+        if (n > limit - size) { fprintf(stderr, "mkmodel: object exceeds volume limit\n"); goto done; }
+        if (fwrite(chunk, 1, n, dst) != n) { perror("mkmodel: write"); goto done; }
+        sha256_update(&hash, chunk, n);
+        size += n;
+    }
+    if (ferror(src)) { perror(path); goto done; }
+    if (!size) { fprintf(stderr, "mkmodel: %s: empty objects are not allowed\n", path); goto done; }
+    uint64_t sectors = (size + MS_SECTOR - 1) / MS_SECTOR;
+    static const uint8_t zero[MS_SECTOR];
+    size_t padding = (size_t)(sectors * MS_SECTOR - size);
+    if (fwrite(zero, 1, padding, dst) != padding) { perror("mkmodel: write"); goto done; }
+    sha256_final(&hash, entry + 64);
+    p64(entry + 32, size); p64(entry + 40, *next); p64(entry + 48, sectors);
+    *next += sectors;
+    rc = 0;
+done:
+    if (fclose(src) != 0) { perror(path); return -1; }
+    return rc;
+}
 
 int main(int argc, char **argv)
 {
@@ -35,41 +74,41 @@ int main(int argc, char **argv)
     if (n > MS_MAX_OBJECTS) { fprintf(stderr, "mkmodel: at most %u objects\n", MS_MAX_OBJECTS); return 1; }
     if (corrupt_obj >= (long)n) { fprintf(stderr, "mkmodel: --corrupt-object %ld: no such object\n", corrupt_obj); return 1; }
 
-    char names[MS_MAX_OBJECTS][MS_NAME_MAX + 1]; uint8_t *data[MS_MAX_OBJECTS]; uint64_t size[MS_MAX_OBJECTS], first[MS_MAX_OBJECTS], secs[MS_MAX_OBJECTS];
-    uint32_t kinds[MS_MAX_OBJECTS];
+    uint8_t h[MS_SECTOR] = {0}, t[MS_MAX_OBJECTS * MS_ENTRY] = {0};
+    const char *paths[MS_MAX_OBJECTS];
     uint32_t tn = (n * MS_ENTRY + MS_SECTOR - 1) / MS_SECTOR;
     uint64_t next = 1 + tn;
     for (uint32_t i = 0; i < n; i++) {
         const char *arg = argv[a + i], *eq = strchr(arg, '=');
         const char *colon = eq ? memchr(arg, ':', (size_t)(eq - arg)) : NULL, *nend = colon ? colon : eq;
         if (!eq || nend == arg || (size_t)(nend - arg) > MS_NAME_MAX) { fprintf(stderr, "mkmodel: bad object spec '%s' (want name[:kind]=file, name 1..%u chars)\n", arg, MS_NAME_MAX); return 1; }
-        kinds[i] = 0;
+        uint8_t *entry = t + i * MS_ENTRY;
         if (colon) {
             char *end = NULL; unsigned long k = strtoul(colon + 1, &end, 0);
             if (end == colon + 1 || end != eq || k > 0xFFFFFFFFul) { fprintf(stderr, "mkmodel: bad kind in '%s'\n", arg); return 1; }
-            kinds[i] = (uint32_t)k;
+            p32(entry + 56, (uint32_t)k);
         }
-        memset(names[i], 0, sizeof names[i]); memcpy(names[i], arg, (size_t)(nend - arg));
-        FILE *f = fopen(eq + 1, "rb");
-        if (!f) { perror(eq + 1); return 1; }
-        fseek(f, 0, SEEK_END); long len = ftell(f); fseek(f, 0, SEEK_SET);
-        if (len <= 0) { fprintf(stderr, "mkmodel: %s: empty objects are not allowed\n", eq + 1); fclose(f); return 1; }
-        data[i] = malloc((size_t)len);
-        if (!data[i] || fread(data[i], 1, (size_t)len, f) != (size_t)len) { fprintf(stderr, "mkmodel: %s: read failed\n", eq + 1); fclose(f); return 1; }
-        fclose(f);
-        size[i] = (uint64_t)len; secs[i] = (size[i] + MS_SECTOR - 1) / MS_SECTOR; first[i] = next; next += secs[i];
+        memcpy(entry, arg, (size_t)(nend - arg));
+        paths[i] = eq + 1;
     }
-    uint64_t total = next < 2 ? 2 : next;                       /* the format requires at least two sectors */
-    uint8_t *img = calloc((size_t)total, MS_SECTOR);
-    if (!img) { fprintf(stderr, "mkmodel: out of memory\n"); return 1; }
-    uint8_t *h = img, *t = img + MS_SECTOR;
-    for (uint32_t i = 0; i < n; i++) {
-        uint8_t *e = t + (size_t)i * MS_ENTRY;
-        memcpy(e, names[i], MS_NAME_MAX + 1);
-        p64(e + 32, size[i]); p64(e + 40, first[i]); p64(e + 48, secs[i]); p32(e + 56, kinds[i]); p32(e + 60, 0);
-        digest(data[i], (size_t)size[i], e + 64);
-        memcpy(img + first[i] * MS_SECTOR, data[i], (size_t)size[i]);
+
+    const char *slash = strrchr(out, '/');
+    size_t dirlen = slash ? (size_t)(slash - out + 1) : 0;
+    char *tmp = malloc(dirlen + sizeof(".mkmodel.XXXXXX"));
+    if (!tmp) { perror("mkmodel"); return 1; }
+    memcpy(tmp, out, dirlen);
+    memcpy(tmp + dirlen, ".mkmodel.XXXXXX", sizeof(".mkmodel.XXXXXX"));
+    int fd = mkstemp(tmp);
+    if (fd < 0) { perror(out); free(tmp); return 1; }
+    FILE *f = fdopen(fd, "w+b");
+    int status = 1;
+    if (!f) { perror(tmp); close(fd); goto done; }
+    if (fseeko(f, (off_t)next * MS_SECTOR, SEEK_SET) != 0) { perror(tmp); goto done; }
+    for (uint32_t i = 0; i < n; ++i) {
+        if (copy_object(f, paths[i], t + i * MS_ENTRY, &next) != 0) goto done;
     }
+    if (!n && fwrite(h, 1, MS_SECTOR, f) != MS_SECTOR) { perror(tmp); goto done; }
+    uint64_t total = next < 2 ? 2 : next;
     memcpy(h, "AURMODEL", 8);
     p32(h + 8, 1); p32(h + 12, MS_SECTOR); p64(h + 16, total); p32(h + 24, n); p32(h + 28, 1); p32(h + 32, tn); p32(h + 36, 0);
     digest(t, (size_t)n * MS_ENTRY, h + 64);
@@ -77,12 +116,42 @@ int main(int argc, char **argv)
 
     struct ms_volume v;
     int rc = ms_parse(h, t, (size_t)tn * MS_SECTOR, &v);
-    if (rc != MS_OK) { fprintf(stderr, "mkmodel: internal error: the image does not parse (%d)\n", rc); return 1; }
-    if (corrupt_obj >= 0) img[first[corrupt_obj] * MS_SECTOR + size[corrupt_obj] / 2] ^= 0x01;
+    if (rc != MS_OK) { fprintf(stderr, "mkmodel: internal error: the image does not parse (%d)\n", rc); goto done; }
+    if (corrupt_obj >= 0) {
+        const struct ms_object *object = &v.obj[corrupt_obj];
+        off_t midpoint = (off_t)(object->first_sector * MS_SECTOR + object->size / 2);
+        int byte;
+        if (fseeko(f, midpoint, SEEK_SET) || (byte = fgetc(f)) == EOF ||
+            fseeko(f, midpoint, SEEK_SET) || fputc(byte ^ 1, f) == EOF) { perror(tmp); goto done; }
+    }
     if (corrupt_hdr) h[100] ^= 0x01;
-
-    FILE *f = fopen(out, "wb");
-    if (!f || fwrite(img, MS_SECTOR, (size_t)total, f) != (size_t)total || fclose(f) != 0) { perror(out); return 1; }
+    if (fseeko(f, 0, SEEK_SET) || fwrite(h, 1, sizeof(h), f) != sizeof(h) ||
+        fwrite(t, MS_SECTOR, tn, f) != tn) { perror(tmp); goto done; }
+    /* Keep the private file private while under construction; publish ordinary
+     * permissions compatible with fopen("wb") only once all bytes are written. */
+    struct stat previous;
+    mode_t permissions;
+    if (stat(out, &previous) == 0) {
+        if (!S_ISREG(previous.st_mode)) {
+            fprintf(stderr, "mkmodel: %s is not a regular output file\n", out);
+            goto done;
+        }
+        permissions = previous.st_mode & 0777;
+    }
+    else if (errno == ENOENT) {
+        mode_t mask = umask(0);
+        umask(mask);
+        permissions = 0666 & ~mask;
+    } else { perror(out); goto done; }
+    if (fflush(f) || fchmod(fd, permissions)) { perror(tmp); goto done; }
+    if (fclose(f)) { f = NULL; perror(tmp); goto done; }
+    f = NULL;
+    if (rename(tmp, out)) { perror(out); goto done; }
     printf("mkmodel: %s: %u objects, %llu sectors%s%s\n", out, n, (unsigned long long)total, corrupt_obj >= 0 ? " (object corrupted)" : "", corrupt_hdr ? " (header corrupted)" : "");
-    return 0;
+    status = 0;
+done:
+    if (f) fclose(f);
+    if (status) unlink(tmp);
+    free(tmp);
+    return status;
 }
