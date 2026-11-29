@@ -50,9 +50,9 @@ static int64_t mem_rd(void *ctx, uint64_t off, uint8_t *dst, uint64_t len)
     return (int64_t)len;
 }
 
-static void test_synthetic_v2(struct q3f_arena *a)
+static void test_synthetic(struct q3f_arena *a, uint32_t version)
 {
-    /* 1-layer tied V2 model: vocab=4, hidden=4, inter=4, heads=2, kv_heads=1, head_dim=2, 13 tensors */
+    /* 1-layer tied model: vocab=4, hidden=4, inter=4, heads=2, kv_heads=1, head_dim=2, 13 tensors */
     static uint8_t img[4096];
     memset(img, 0, sizeof(img));
     const uint32_t nt = 13;
@@ -79,9 +79,29 @@ static void test_synthetic_v2(struct q3f_arena *a)
         put_le16(e + 2, specs[i].role);
         put_le32(e + 4, specs[i].rows);
         put_le32(e + 8, specs[i].cols);
-        put_le32(e + 12, (uint32_t)specs[i].shift);
+        uint32_t param = (uint32_t)specs[i].shift;
+        if (version == 3) {
+            int bf16 = specs[i].role != Q3M_T_EMBED;
+            param = bf16 ? Q3M_STORAGE_BF16 : Q3M_STORAGE_ROW_I8_F32;
+            sz = bf16 ? sz * 2u : sz + specs[i].rows * 4u;
+        }
+        put_le32(e + 12, param);
         put_le64(e + 16, cursor);
         put_le64(e + 24, sz);
+        if (version == 3 && param == Q3M_STORAGE_BF16) {
+            for (uint64_t j = 0; j < sz; j += 2)
+                put_le16(img + cursor + j, 0x3f80);
+            cursor += sz;
+            continue;
+        }
+        if (version == 3) {
+            for (uint32_t row = 0; row < specs[i].rows; ++row)
+                put_le32(img + cursor + row * 4u, row == 2 ? 0x40800000 : 0x3e800000);
+            memset(img + cursor + 16, 2, 16);
+            memset(img + cursor + 24, 1, 4);
+            cursor += sz;
+            continue;
+        }
         memset(img + cursor, (uint8_t)specs[i].fill, (size_t)sz);
         if (specs[i].role == Q3M_T_EMBED) {
             /* Make token 2 embedding highest so greedy argmax picks 2 */
@@ -89,8 +109,8 @@ static void test_synthetic_v2(struct q3f_arena *a)
         }
         cursor += sz;
     }
-    memcpy(img, "AURQ3V2", 8);
-    put_le32(img + 8, 2);
+    memcpy(img, version == 3 ? "AURQ3V3" : "AURQ3V2", 8);
+    put_le32(img + 8, version);
     put_le32(img + 12, 4);
     put_le32(img + 16, 4);
     put_le32(img + 20, 4);
@@ -103,7 +123,7 @@ static void test_synthetic_v2(struct q3f_arena *a)
     put_le32(img + 52, Q3M_TIED_EMBED);
 
     struct mem_ctx mc = { img, cursor };
-    CHECK("load synthetic V2 index with negative shift", q3f_load_index(a, mem_rd, &mc, cursor) == Q3M_OK);
+    CHECK("load synthetic packed model index", q3f_load_index(a, mem_rd, &mc, cursor) == Q3M_OK);
     uint32_t next = 99;
     CHECK("forward pos 0 succeeds", q3f_forward_token(a, mem_rd, &mc, 0, 0, &next) == Q3M_OK && next == 2);
 #ifndef Q3F_SINGLE_POSITION
@@ -117,6 +137,32 @@ static void test_synthetic_v2(struct q3f_arena *a)
     CHECK("freestanding SiLU matches the libm reference within 4e-6", silu_close);
 #endif
     CHECK("out-of-bounds pos rejected", q3f_forward_token(a, mem_rd, &mc, 0, Q3F_MAX_CTX, &next) == Q3M_E_BOUNDS);
+
+    if (version == 3) {
+        put_le32(img + a->embed.offset, 0x7f800000);
+        CHECK("nonfinite row scale rejected", q3f_forward_token(a, mem_rd, &mc, 0, 0, &next) == Q3M_E_FORMAT);
+        put_le32(img + Q3M_V2_HDR_SIZE + Q3M_ENTRY_SIZE + 12, Q3M_STORAGE_ROW_I8_F32);
+        CHECK("normalization gain requires BF16 storage", q3f_load_index(a, mem_rd, &mc, cursor) == Q3M_E_FORMAT);
+    }
+}
+
+static void test_bf16_wide_row(void)
+{
+    enum { WIDTH = 3072 };
+    uint8_t data[WIDTH * 2], scratch[Q3M_CHUNK];
+    float x[WIDTH], result = 0.0f;
+    for (unsigned i = 0; i < WIDTH; ++i) {
+        put_le16(data + i * 2u, 0x3f80);
+        x[i] = 1.0f;
+    }
+    struct mem_ctx mc = { data, sizeof data };
+    struct q3m_tensor_desc d = { .rows = 1, .cols = WIDTH, .bytes = sizeof data,
+                                 .storage = Q3M_STORAGE_BF16 };
+    CHECK("BF16 down projection streams a 6144-byte row across reads",
+          q3f_matvec(&d, mem_rd, &mc, scratch, x, &result) == Q3M_OK && result == WIDTH);
+    put_le16(data + WIDTH * 2u - 2u, 0x7f80);
+    CHECK("malformed BF16 value after the first read rejected",
+          q3f_matvec(&d, mem_rd, &mc, scratch, x, &result) == Q3M_E_FORMAT);
 }
 
 int main(int argc, char **argv)
@@ -124,11 +170,13 @@ int main(int argc, char **argv)
     struct q3f_arena *a = (struct q3f_arena *)calloc(1, sizeof(*a));
     if (!a) return 2;
 
-    test_synthetic_v2(a);
+    test_synthetic(a, 2);
+    test_synthetic(a, 3);
+    test_bf16_wide_row();
 
     if (argc > 1) {
         FILE *fp = fopen(argv[1], "rb");
-        CHECK("open real AURQ3V2 model", fp != NULL);
+        CHECK("open real packed Qwen3 model", fp != NULL);
         if (fp) {
             fseeko(fp, 0, SEEK_END);
             uint64_t fsize = (uint64_t)ftello(fp);
@@ -178,6 +226,6 @@ int main(int argc, char **argv)
     }
 
     free(a);
-    printf("qwen3_full: %d passed, 0 failed\n", passed);
+    printf("qwen3_full: %d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;
 }

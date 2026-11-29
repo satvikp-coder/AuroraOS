@@ -25,6 +25,8 @@ cc $CFLAGS -o "$OUT/model_trust_test" "$ROOT/tests/kernel-host/model_trust_test.
 cc $CFLAGS -o "$OUT/virtqueue_test" "$ROOT/tests/kernel-host/virtqueue_test.c" "$ROOT/kernel/drivers/virtqueue.c"
 cc $CFLAGS -o "$OUT/virtio_snd_test" "$ROOT/tests/kernel-host/virtio_snd_test.c"
 cc $CFLAGS -o "$OUT/tts_synth_test" "$ROOT/tests/kernel-host/tts_synth_test.c"
+cc $CFLAGS -o "$OUT/capture_rx_test" "$ROOT/tests/kernel-host/capture_rx_test.c" "$ROOT/kernel/drivers/virtqueue.c"
+"$OUT/capture_rx_test"
 cc $CFLAGS -o "$OUT/capture_lifecycle_test" "$ROOT/tests/kernel-host/capture_lifecycle_test.c"
 cc $CFLAGS -o "$OUT/fwcfg_test" "$ROOT/tests/kernel-host/fwcfg_test.c" "$ROOT/kernel/drivers/fwcfg_proto.c"
 cc $CFLAGS -o "$OUT/gfx_test" "$ROOT/tests/kernel-host/gfx_test.c" "$ROOT/kernel/gfx/gfx_draw.c" "$ROOT/kernel/gfx/gfx_region.c"
