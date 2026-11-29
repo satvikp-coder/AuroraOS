@@ -406,20 +406,19 @@ int vsnd_init(const void *fdt)
 int vsnd_present(void) { return live; }
 uint32_t vsnd_streams(void) { return live ? cfg.streams : 0; }
 
-/* Release the PCM page after an error. If the doorbell has been rung the device may
- * still be DMA-ing the page: reset the device and only free it once the reset is
- * confirmed (leak it otherwise, safe but wasteful). Mark live=0 so subsequent calls
- * fail closed. If the doorbell was never rung the device never saw the page, so free
- * it immediately. */
-static void release_pcm_page(uintptr_t page, int device_owns_buf)
+/* Once a descriptor is published the device may own the page, even before
+ * notification. Only free such a page and the queues after a confirmed reset.
+ * Return zero if DMA ownership could not be recovered. */
+static int release_pcm_page(uintptr_t page, int device_owns_buf)
 {
-    if (!device_owns_buf) { pmm_free_page(page); return; }
+    if (!device_owns_buf) { pmm_free_page(page); return 1; }
     int stopped = reset_dev();
     if (stopped) {
         pmm_free_page(page);
         free_pages();
     }
     live = 0;
+    return stopped;
 }
 
 /* ---- PCM playback implementation ---- */
@@ -641,11 +640,8 @@ int vsnd_playback_selftest(void)
 #ifdef AURORA_SND_RX_TEST
 /* This fixed-format probe is callable only in the test image. It never exposes
  * sample bytes or a recording interface to applications. */
-#define RX_PERIOD 640u                  /* 20 ms at 16 kHz, S16LE, mono */
-#define RX_DATA_OFF 16u
-#define RX_STATUS_OFF (RX_DATA_OFF + RX_PERIOD)
-#define RX_SLOTS 4u
-#define RX_SLOT_BYTES (RX_STATUS_OFF + VSND_PSTATUS_SIZE)
+#include <capture_rx.h>
+static struct capture_rx probe_rx;
 _Static_assert(RX_SLOTS * RX_SLOT_BYTES <= PAGE_SIZE, "RX periods fit in one DMA page");
 
 static int capture_submit(struct sq *q, uintptr_t slot, uint16_t head)
@@ -686,8 +682,20 @@ static int capture_probe(void)
     };
     uintptr_t page = pmm_alloc_page();
     if (!page) return SND_ENOMEM;
+    const struct cap_owner owner = {PRINCIPAL_SHELL, 1};
+    struct cap_handle handle;
+    int rc = vsnd_capture_open(owner, stream, &handle);
+    if (rc != CAP_OK) { pmm_free_page(page); return SND_EPROTO; }
+    rc = vsnd_capture_prepare(handle, owner, RX_SLOTS);
+    if (rc == CAP_OK)
+        rc = capture_rx_claim(&probe_rx, &capture_sessions, owner, handle, &q->vq, (uint8_t *)page, PAGE_SIZE);
+    if (rc != CAP_OK) {
+        (void)vsnd_capture_release(handle, owner);
+        pmm_free_page(page);
+        return SND_EPROTO;
+    }
     uint8_t *req = (uint8_t *)(ctrl_page + OFF_REQ);
-    int rc = capture_command(vsnd_enc_pcm_set_params(req, VSND_SETP_SIZE, &params, &info[stream], cfg.streams));
+    rc = capture_command(vsnd_enc_pcm_set_params(req, VSND_SETP_SIZE, &params, &info[stream], cfg.streams));
     if (rc != SND_OK) goto fail;
     rc = capture_command(vsnd_enc_pcm_hdr(req, VSND_PCM_HDR_SIZE, VIRTIO_SND_R_PCM_PREPARE, stream, cfg.streams));
     if (rc != SND_OK) goto fail;
@@ -707,6 +715,7 @@ static int capture_probe(void)
     wr(VIO_R_QNOTIFY, VIRTIO_SND_VQ_RX);
     rc = capture_command(vsnd_enc_pcm_hdr(req, VSND_PCM_HDR_SIZE, VIRTIO_SND_R_PCM_START, stream, cfg.streams));
     if (rc != SND_OK) goto fail;
+    if (vsnd_capture_start(handle, owner) != CAP_OK) { rc = SND_EPROTO; goto fail; }
     console_puts("sound capture input started\n");
 
     unsigned positive = 0, negative = 0, submitted = RX_SLOTS;
@@ -714,12 +723,13 @@ static int capture_probe(void)
     uint64_t capture_start = timer_count();
     for (unsigned period = 0; period < submitted; period++) {
         uint16_t id;
-        uint32_t used;
+        int16_t samples[RX_PERIOD / 2u];
         uint64_t t0 = timer_count();
         for (;;) {
-            int result = vq_complete(&q->vq, &id, &used);
-            if (result == VQ_OK) break;
-            if (result != VQ_EEMPTY || (rd(VIO_R_STATUS) & (VIO_ST_NEEDS_RESET | VIO_ST_FAILED))) {
+            int ready;
+            int result = capture_rx_poll(&probe_rx, owner, handle, samples, RX_PERIOD / 2u, &id, &ready);
+            if (result == CAP_OK && ready) break;
+            if (result != CAP_OK || (rd(VIO_R_STATUS) & (VIO_ST_NEEDS_RESET | VIO_ST_FAILED))) {
                 rc = SND_EPROTO;
                 goto fail;
             }
@@ -732,15 +742,7 @@ static int capture_probe(void)
                 goto fail;
             }
         }
-        if ((id & 1u) || id / 2u >= RX_SLOTS) {
-            rc = SND_EPROTO;
-            goto fail;
-        }
         uintptr_t slot = page + (id / 2u) * RX_SLOT_BYTES;
-        int16_t samples[RX_PERIOD / 2u];
-        rc = vsnd_copy_rx_s16_period((const uint8_t *)(slot + RX_DATA_OFF),
-                                     RX_PERIOD + VSND_PSTATUS_SIZE, used, samples, RX_PERIOD / 2u);
-        if (rc != VSND_OK) goto fail;
         for (unsigned i = 0; i < RX_PERIOD / 2u; i++) {
             int sample = samples[i];
             if (sample < low) low = sample;
@@ -759,6 +761,9 @@ static int capture_probe(void)
     if (rc == SND_OK)
         rc = capture_command(vsnd_enc_pcm_hdr(req, VSND_PCM_HDR_SIZE, VIRTIO_SND_R_PCM_RELEASE, stream, cfg.streams));
     if (rc != SND_OK) goto fail;
+    if (q->vq.outstanding || vsnd_capture_stop(handle, owner) != CAP_OK ||
+        vsnd_capture_release(handle, owner) != CAP_OK) { rc = SND_EPROTO; goto fail; }
+    probe_rx = (struct capture_rx){0};
     pmm_free_page(page);
     console_puts("sound capture signed range magnitude -"); console_dec((unsigned)-low);
     console_puts(" to "); console_dec((unsigned)high);
@@ -769,7 +774,14 @@ static int capture_probe(void)
 fail:
     /* A published RX descriptor may be visible even before its notification.
      * Reset and confirm that DMA has stopped before freeing any of its memory. */
-    release_pcm_page(page, 1);
+    if (release_pcm_page(page, 1)) {
+        struct cap_session *session = cap_table_session(&capture_sessions, handle);
+        if (session) {
+            cap_revoke(session);
+            (void)vsnd_capture_release(handle, owner);
+        }
+        probe_rx = (struct capture_rx){0};
+    }
     return rc;
 }
 
