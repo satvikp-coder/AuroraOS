@@ -757,21 +757,34 @@ static int capture_probe(void)
             positive += sample == 0x1234;
             negative += sample == -0x1234;
         }
-        if ((positive < 64 || negative < 64) && submitted < 100u) {
+        if (positive >= 64 && negative >= 64) break;
+        if (submitted < 100u) {
             if (capture_submit(q, slot, id) != VQ_OK) { rc = SND_EPROTO; goto fail; }
             submitted++;
             wr(VIO_R_QNOTIFY, VIRTIO_SND_VQ_RX);
         }
     }
 
+    /* Revoke before consuming any remaining completions. The device stays
+     * running just long enough to return the published buffers; none are reposted. */
+    unsigned pending = q->vq.outstanding;
+    if (vsnd_revoke_audio(owner.principal) != 1) { rc = SND_EPROTO; goto fail; }
+    uint64_t drain_start = timer_count();
+    while (q->vq.outstanding) {
+        if (rd(VIO_R_STATUS) & (VIO_ST_NEEDS_RESET | VIO_ST_FAILED) ||
+            capture_rx_discard(&probe_rx) != CAP_OK) { rc = SND_EPROTO; goto fail; }
+        if (timer_count() - drain_start > ms_ticks(1000)) { rc = SND_ETIMEOUT; goto fail; }
+    }
+
     rc = capture_command(vsnd_enc_pcm_hdr(req, VSND_PCM_HDR_SIZE, VIRTIO_SND_R_PCM_STOP, stream, cfg.streams));
     if (rc == SND_OK)
         rc = capture_command(vsnd_enc_pcm_hdr(req, VSND_PCM_HDR_SIZE, VIRTIO_SND_R_PCM_RELEASE, stream, cfg.streams));
     if (rc != SND_OK) goto fail;
-    if (q->vq.outstanding || vsnd_capture_stop(handle, owner) != CAP_OK ||
+    if (q->vq.outstanding || q->vq.broken ||
         vsnd_capture_release(handle, owner) != CAP_OK) { rc = SND_EPROTO; goto fail; }
     probe_rx = (struct capture_rx){0};
     pmm_free_page(page);
+    console_puts("sound capture revoked and drained periods="); console_dec(pending); console_puts("\n");
     console_puts("sound capture signed range magnitude -"); console_dec((unsigned)-low);
     console_puts(" to "); console_dec((unsigned)high);
     console_puts("; expected sample counts "); console_dec(positive);

@@ -58,4 +58,30 @@ static inline int capture_rx_poll(struct capture_rx *rx, struct cap_owner owner,
     *ready = 1;
     return CAP_OK;
 }
+/* Driver-only cleanup for a revoked or retired handle. Consume at most one
+ * returned descriptor. No PCM is read or copied. The binding remains owned by
+ * the driver until STOP/RELEASE or a confirmed reset. */
+static inline int capture_rx_discard(struct capture_rx *rx)
+{
+    if (!rx || !rx->queue || !rx->page) return CAP_E_ARG;
+    struct cap_session *session = cap_table_session(rx->sessions, rx->handle);
+    if (session && session->state != CAP_REVOKED) return CAP_E_STATE;
+    struct vq *queue = rx->queue;
+    if (queue->broken) return CAP_E_STATE;
+    uint16_t id;
+    uint32_t used;
+    int rc = vq_complete(queue, &id, &used);
+    if (rc == VQ_EEMPTY) return CAP_OK;
+    if (rc != VQ_OK || (id & 1u) || id / 2u >= RX_SLOTS ||
+        used != RX_PERIOD + VSND_PSTATUS_SIZE) {
+        queue->broken = 1;
+        return CAP_E_STATE;
+    }
+    const uint8_t *status = rx->page + (id / 2u) * RX_SLOT_BYTES + RX_DATA_OFF + RX_PERIOD;
+    if (vsnd_dec_pcm_status(status, VSND_PSTATUS_SIZE, NULL) != VSND_OK) {
+        queue->broken = 1;
+        return CAP_E_STATE;
+    }
+    return CAP_OK;
+}
 #endif

@@ -49,6 +49,7 @@ int main(void)
     used[6] = 2;
     used[8] = RX_PERIOD + VSND_PSTATUS_SIZE;
     used[1] = 2;
+    CHECK(capture_rx_discard(&rx) == CAP_E_STATE && queue.outstanding == 1);
     CHECK(cap_revoke(session) == CAP_OK);
     samples[0] = 456;
     CHECK(capture_rx_poll(&rx, owner, handle, samples, RX_PERIOD / 2, &head, &ready) == CAP_E_CAP);
@@ -60,6 +61,15 @@ int main(void)
     CHECK(capture_rx_poll(&rx, owner, reopened, samples, RX_PERIOD / 2, &head, &ready) == CAP_E_OWNER);
     CHECK(capture_rx_poll(&rx, owner, handle, samples, RX_PERIOD / 2, &head, &ready) == CAP_E_OWNER);
     CHECK(samples[0] == 456 && queue.outstanding == 1);
+    CHECK(capture_rx_discard(&rx) == CAP_OK && !queue.outstanding && !queue.broken);
+    CHECK(samples[0] == 456 && queue.last_used == 2);
+    CHECK(vq_submit(&queue, 2, RX_PERIOD + VSND_PSTATUS_SIZE) == VQ_OK);
+    CHECK(capture_rx_discard(&rx) == CAP_OK && queue.outstanding == 1);
+    used[10] = 2;
+    used[12] = RX_PERIOD; /* malformed completion lacks the full status trailer */
+    used[1] = 3;
+    CHECK(capture_rx_discard(&rx) == CAP_E_STATE && queue.broken);
+    CHECK(capture_rx_discard(&rx) == CAP_E_STATE && samples[0] == 456);
     puts("capture_rx_test: passed");
     return 0;
 }
