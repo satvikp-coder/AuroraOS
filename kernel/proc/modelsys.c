@@ -24,7 +24,7 @@ _Static_assert(MODEL_CLAMP_EINVAL == AE_EINVAL && MODEL_CLAMP_E2BIG == AE_E2BIG,
 _Static_assert(sizeof(struct user_model_obj) == 80, "user_model_obj ABI");
 _Static_assert(MODEL_READ_MAX <= SYS_FS_IO_MAX, "one read is at most one page-sized chunk");
 
-static uint8_t BOUNCE[MS_VERIFY_BATCH_SECTORS * MS_SECTOR];
+static uint8_t BOUNCE[MODEL_BATCH_MAX];
 
 static int64_t info(uint64_t index, uint64_t uptr)
 {
@@ -42,22 +42,22 @@ static int64_t info(uint64_t index, uint64_t uptr)
     return rc == AE_OK ? 0 : rc;
 }
 
-static int64_t readobj(uint64_t index, uint64_t off, uint64_t ubuf, uint64_t len)
+static int64_t readobj(uint64_t index, uint64_t off, uint64_t ubuf, uint64_t len, uint64_t max_len)
 {
     if (index >= modelvol_objects()) return AE_EINVAL;
     const struct ms_object *o = modelvol_object((uint32_t)index);
     if (!o) return AE_EINVAL;
-    int64_t n = model_read_clamp(o->size, off, len);
+    int64_t n = model_read_clamp_max(o->size, off, len, max_len);
     if (n <= 0) return n;                                                      /* an error, or 0 at end of object */
     if (!user_writable(ubuf, (size_t)n)) return AE_EFAULT;                    /* the whole destination, before any device read */
     /* off < size <= sectors * 512 and first_sector + sectors <= total_sectors <= 2^40 (ms_parse), so none of these sums can wrap. */
     uint64_t end = o->first_sector + o->sectors, done = 0;
+    const uint32_t batch_sects = (uint32_t)(sizeof(BOUNCE) / MS_SECTOR);
     while (done < (uint64_t)n) {
         uint64_t pos = off + done, sec = o->first_sector + pos / MS_SECTOR, in = pos % MS_SECTOR;
         uint64_t remaining = (uint64_t)n - done;
         uint64_t needed = (in + remaining + MS_SECTOR - 1) / MS_SECTOR;
-        uint32_t count = needed > MS_VERIFY_BATCH_SECTORS ?
-                         MS_VERIFY_BATCH_SECTORS : (uint32_t)needed;
+        uint32_t count = needed > batch_sects ? batch_sects : (uint32_t)needed;
         if (sec < o->first_sector || sec >= end || count > end - sec) return AE_EIO;
         if (blkm_read(sec, BOUNCE, count) != BLK_OK) return AE_EIO;
         uint64_t c = (uint64_t)count * MS_SECTOR - in;
@@ -75,7 +75,8 @@ int64_t model_syscall(struct proc *p, uint64_t op, uint64_t a1, uint64_t a2, uin
     if (modelvol_state() != MODELVOL_VALID) return AE_ENOSYS;
     switch (op) {
     case MODELOP_INFO: return info(a1, a2);
-    case MODELOP_READ: return readobj(a1, a2, a3, a4);
+    case MODELOP_READ: return readobj(a1, a2, a3, a4, MODEL_READ_MAX);
+    case MODELOP_READ_BATCH: return readobj(a1, a2, a3, a4, MODEL_BATCH_MAX);
     default: return AE_EINVAL;
     }
 }

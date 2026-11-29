@@ -18,9 +18,10 @@
 #include <stdint.h>
 
 #define SYS_MODEL 11
-enum { MODELOP_INFO = 1, MODELOP_READ = 2 };
+enum { MODELOP_INFO = 1, MODELOP_READ = 2, MODELOP_READ_BATCH = 3 };
 #define MODEL_INFO_COUNT 0xFFFFFFFFull
 #define MODEL_READ_MAX 4096u
+#define MODEL_BATCH_MAX 65536u
 
 struct user_model_obj { uint64_t size; uint32_t kind; uint32_t reserved; char name[32]; uint8_t digest[32]; };   /* 80 bytes, written to user memory */
 
@@ -28,13 +29,18 @@ struct user_model_obj { uint64_t size; uint32_t kind; uint32_t reserved; char na
 #define MODEL_CLAMP_E2BIG  (-3)          /* == AE_E2BIG */
 /* Bytes a read of `len` at `off` from an object of `size` bytes may return, or a negative error. No addition is ever performed, so nothing can wrap:
  * len 0 -> EINVAL; len > MODEL_READ_MAX -> E2BIG; off > size -> EINVAL; else min(len, size - off) (0 exactly at off == size). */
-static inline int64_t model_read_clamp(uint64_t size, uint64_t off, uint64_t len)
+static inline int64_t model_read_clamp_max(uint64_t size, uint64_t off, uint64_t len, uint64_t max_len)
 {
     if (len == 0) return MODEL_CLAMP_EINVAL;
-    if (len > MODEL_READ_MAX) return MODEL_CLAMP_E2BIG;
+    if (len > max_len) return MODEL_CLAMP_E2BIG;
     if (off > size) return MODEL_CLAMP_EINVAL;
     uint64_t left = size - off;
     return (int64_t)(len < left ? len : left);
+}
+
+static inline int64_t model_read_clamp(uint64_t size, uint64_t off, uint64_t len)
+{
+    return model_read_clamp_max(size, off, len, MODEL_READ_MAX);
 }
 
 struct proc;

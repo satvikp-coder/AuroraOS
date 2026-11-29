@@ -62,6 +62,11 @@ int main(void)
         }
         CHECK("2,000,000 random triples agree with the reference", bad == 0);
     }
+    CHECK("MODELOP_READ_BATCH clamp allows up to MODEL_BATCH_MAX (65536)",
+          MODELOP_READ_BATCH == 3 && MODEL_BATCH_MAX == 65536u &&
+          model_read_clamp_max(1u << 20, 0, MODEL_BATCH_MAX, MODEL_BATCH_MAX) == (int64_t)MODEL_BATCH_MAX &&
+          model_read_clamp_max(1u << 20, 0, MODEL_BATCH_MAX + 1u, MODEL_BATCH_MAX) == MODEL_CLAMP_E2BIG &&
+          model_read_clamp_max(70000u, 65536u, MODEL_BATCH_MAX, MODEL_BATCH_MAX) == (70000u - 65536u));
     printf("SYS_MODEL range clamp: %d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;
 }
