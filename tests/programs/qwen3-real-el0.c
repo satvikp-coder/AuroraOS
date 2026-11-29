@@ -1,5 +1,8 @@
 #include "common.h"
 #include <uvlayout.h>
+#ifdef Q3F_EL0_NEON
+#include "qwen3_el0_neon.h"
+#endif
 #include <qwen3_full.h>
 #include <qwen3_pieces.h>
 #ifdef Q3F_CHECK_PROMPT
@@ -68,6 +71,10 @@ static int load_prompt(uint32_t tokens[2])
 void __attribute__((section(".text._start"))) _start(u64 mode)
 {
     if (mode != 1) quit(3);
+#ifdef Q3F_EL0_NEON
+    if (q3f_el0_neon_smoke()) quit(3);
+    say("qwen-real: NEON row-dot smoke passed");
+#endif
     uint64_t object = 0;
     struct model_info info;
     i64 rc = sc(SYS_MODEL, MODEL_INFO, 0, (i64)&info, 0, 0);

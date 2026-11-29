@@ -276,6 +276,14 @@ static inline int q3f_v3_scores(const struct q3m_tensor_desc *d, q3m_read_fn rd,
                 } else {
                     data += b * row_bytes;
                 }
+#ifdef Q3F_HAVE_EL0_NEON_DOT
+                if (!bf16) {
+                    rc = q3f_el0_neon_dot(data, x + col, n, &score);
+                    if (rc != Q3M_OK) return rc;
+                    col += n;
+                    continue;
+                }
+#endif
                 for (uint32_t i = 0; i < n; ++i) {
                     float w = bf16 ? q3f_float_bits((uint32_t)q3m_le16(data + 2u * i) << 16) :
                                      (float)(int8_t)data[i];
