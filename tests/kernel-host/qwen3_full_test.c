@@ -153,6 +153,21 @@ static void test_synthetic(struct q3f_arena *a, uint32_t version)
           q3f_forward_token(a, mem_rd, &mc, 999, 0, NULL) == Q3M_E_NOENT &&
           q3f_forward_token(a, mem_rd, &mc, 2, 1, NULL) == Q3M_E_BOUNDS);
 #endif
+#ifdef Q3F_THREE_POSITION
+    CHECK("position two accepts completed prefix", q3f_forward_token(a, mem_rd, &mc, 2, 2, NULL) == Q3M_OK);
+    float third = a->x[0];
+    for (unsigned t = 0; t < 2; ++t) {
+        uint16_t *value = &a->history[0][(2 * t + 1) * Q3F_MAX_KV_DIM];
+        uint16_t saved = *value;
+        *value = 0x4120;
+        CHECK("each historical V contributes to third residual", q3f_forward_token(a, mem_rd, &mc, 2, 2, NULL) == Q3M_OK &&
+              fabsf(a->x[0] - third) > 1e-4f);
+        *value = saved;
+    }
+    CHECK("failed position-one replay invalidates position two",
+          q3f_forward_token(a, mem_rd, &mc, 999, 1, NULL) == Q3M_E_NOENT &&
+          q3f_forward_token(a, mem_rd, &mc, 2, 2, NULL) == Q3M_E_BOUNDS);
+#endif
     CHECK("out-of-bounds pos rejected", q3f_forward_token(a, mem_rd, &mc, 0, Q3F_MAX_CTX, &next) == Q3M_E_BOUNDS);
 
     if (version == 3) {
@@ -187,8 +202,12 @@ int main(int argc, char **argv)
     struct q3f_arena *a = (struct q3f_arena *)calloc(1, sizeof(*a));
     if (!a) return 2;
 
-#ifdef Q3F_TWO_POSITION
+#ifdef Q3F_COMPACT_HISTORY
+#ifdef Q3F_THREE_POSITION
+    static uint16_t slabs[4][Q3F_HISTORY_SLAB_BYTES / sizeof(uint16_t)];
+#else
     static float slabs[4][Q3F_HISTORY_SLAB_BYTES / sizeof(float)];
+#endif
     for (unsigned i = 0; i < 4; ++i) a->history[i] = slabs[i];
     int accurate = 1;
     for (int i = 0; i < 10400; ++i) {
@@ -206,6 +225,22 @@ int main(int argc, char **argv)
             fabsf(vector[i+64] - sinf(angle)) > 2e-7f) accurate = 0;
     }
     CHECK("position-one RoPE matches libm across 64 frequencies", accurate);
+#endif
+#ifdef Q3F_THREE_POSITION
+    _Static_assert(sizeof(slabs) == 4u * 56u * 1024u, "four 56 KiB slabs");
+    uint16_t packed = 0;
+    CHECK("BF16 tie rounds to even", !q3f_pack_history(q3f_float_bits(0x3f808000), &packed) && packed == 0x3f80 &&
+          !q3f_pack_history(q3f_float_bits(0x3f818000), &packed) && packed == 0x3f82);
+    CHECK("BF16 cache overflow rejected", q3f_pack_history(q3f_float_bits(0x7f7fffff), &packed) == Q3M_E_FORMAT);
+    for (unsigned i = 0; i < 128; ++i) vector[i] = i < 64 ? 1.0f : 0.0f;
+    q3f_rope_head(vector, 128, 2, 1000000.0f);
+    accurate = 1;
+    for (unsigned i = 0; i < 64; ++i) {
+        float angle = 2.0f / powf(1000000.0f, (float)i / 64.0f);
+        if (fabsf(vector[i] - cosf(angle)) > 2e-7f ||
+            fabsf(vector[i+64] - sinf(angle)) > 2e-7f) accurate = 0;
+    }
+    CHECK("position-two RoPE matches libm across 64 frequencies", accurate);
 #endif
     test_synthetic(a, 2);
     test_synthetic(a, 3);
@@ -252,6 +287,7 @@ int main(int argc, char **argv)
                 rc = q3f_forward_token(a, file_rd, &fc, gen[step - 1], (uint32_t)(plen + step - 1), &next);
                 CHECK("decode token ok", rc == Q3M_OK);
                 if (step == 1) printf("qwen3_full: second token=%u logit=%.9g\n", next, (double)a->last_logit);
+                if (step == 2) printf("qwen3_full: third token=%u logit=%.9g\n", next, (double)a->last_logit);
                 gen[gcount++] = next;
             }
             uint64_t td1 = now_ns();

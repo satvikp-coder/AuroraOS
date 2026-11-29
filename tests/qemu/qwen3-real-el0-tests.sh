@@ -3,7 +3,7 @@
 set -eu
 usage()
 {
-    echo "usage: $0 [--neon] [--two-position | --prompt TEXT EXPECTED_ID EXPECTED_ID] MODEL [tokenizer.json]" >&2
+    echo "usage: $0 [--neon] [--two-position | --three-position | --prompt TEXT EXPECTED_ID EXPECTED_ID] MODEL [tokenizer.json]" >&2
     exit 2
 }
 neon=0
@@ -12,6 +12,7 @@ profile=Q3F_SINGLE_POSITION
 prompt=
 case "${1-}" in
     --two-position) profile=Q3F_TWO_POSITION; shift ;;
+    --three-position) profile=Q3F_THREE_POSITION; shift ;;
     --prompt)
         [ "$#" -eq 6 ] && [ -n "$2" ] || usage
         profile=Q3F_TWO_POSITION
@@ -56,7 +57,9 @@ aarch64-linux-gnu-gcc -O2 "$@" -D"$profile" -ffreestanding -fno-builtin -fno-mat
     -o "$work/inferclient.elf" tests/programs/qwen3-real-el0.c
 cc -O2 -I tests/tools/shim -I kernel/include -o "$work/mkafs" tests/tools/mkafs.c kernel/fs/afs.c
 cc -O2 -I kernel/include -o "$work/mkmodel" tests/tools/mkmodel.c kernel/fs/modelstore.c kernel/crypto/sha256.c
-cc -O2 -I kernel/include -o "$work/host" tests/kernel-host/qwen3_full_test.c -lm
+set --
+if [ "$profile" = Q3F_THREE_POSITION ]; then set -- -DQ3F_THREE_POSITION; fi
+cc -O2 "$@" -I kernel/include -o "$work/host" tests/kernel-host/qwen3_full_test.c -lm
 
 if [ -n "$prompt" ]; then
     "$work/host" "$model" "$id0" "$id1" >"$work/host.log"
@@ -75,7 +78,7 @@ fi
 "$work/mkmodel" "$work/model.img" "$@"
 long_test=0
 budget=360
-if [ "$profile" = Q3F_TWO_POSITION ]; then
+if [ "$profile" != Q3F_SINGLE_POSITION ]; then
     long_test=1
     budget=450
 fi
@@ -118,18 +121,20 @@ guest, = struct.unpack("<f", struct.pack("<I", bits))
 print(f"Selected-token logit: host {host:.8g}, EL0 {guest:.8g}, absolute difference {abs(host - guest):.3g}")
 if not math.isclose(host, guest, rel_tol=1e-4, abs_tol=1e-4):
     raise SystemExit("EL0 logit differs from the host runtime")
-if sys.argv[3] == "Q3F_TWO_POSITION":
-    host_result = re.search(r"second token=(\d+) logit=(\S+)", Path(sys.argv[1]).read_text())
+positions = {"Q3F_SINGLE_POSITION": (), "prefill": (), "Q3F_TWO_POSITION": ("second",),
+             "Q3F_THREE_POSITION": ("second", "third")}
+for label in positions[sys.argv[3]]:
+    host_result = re.search(rf"{label} token=(\d+) logit=(\S+)", Path(sys.argv[1]).read_text())
     serial = Path(sys.argv[2]).read_text()
-    guest_token = re.search(r"qwen-real: second token (\d+)", serial)
-    guest_bits = re.search(r"qwen-real: second logit bits (\d+)", serial)
+    guest_token = re.search(rf"qwen-real: {label} token (\d+)", serial)
+    guest_bits = re.search(rf"qwen-real: {label} logit bits (\d+)", serial)
     if not (host_result and guest_token and guest_bits):
-        raise SystemExit("missing second-position results")
-    second_logit, = struct.unpack("<f", struct.pack("<I", int(guest_bits[1])))
+        raise SystemExit("missing later-position results")
+    guest_logit, = struct.unpack("<f", struct.pack("<I", int(guest_bits[1])))
     if guest_token[1] != host_result[1] or not math.isclose(
-            second_logit, float(host_result[2]), rel_tol=1e-4, abs_tol=1e-4):
-        raise SystemExit(f"second position differs: host {host_result.groups()}, EL0 {guest_token[1]}, {second_logit}")
-    print(f"Second position matched: token {guest_token[1]}, selected logit {second_logit:.8g}")
+            guest_logit, float(host_result[2]), rel_tol=1e-4, abs_tol=1e-4):
+        raise SystemExit(f"{label} position differs: host {host_result.groups()}, EL0 {guest_token[1]}, {guest_logit}")
+    print(f"{label} position matched: token {guest_token[1]}, selected logit {guest_logit:.8g}")
 PY_LOGIT
 if [ -n "$tokenizer" ]; then
     python3 - "$work/pieces.qtp" "$log" "$expected" "$verify_profile" "$work/host.log" <<'PY_PIECE'
@@ -141,10 +146,12 @@ import sys
 table = Path(sys.argv[1]).read_bytes()
 log = Path(sys.argv[2]).read_text()
 tokens = [int(sys.argv[3])]
-if sys.argv[4] == "Q3F_TWO_POSITION":
+if sys.argv[4] != "Q3F_SINGLE_POSITION":
     host = Path(sys.argv[5]).read_text()
     tokens.append(int(re.search(r"second token=(\d+)", host).group(1)))
 count, = struct.unpack_from("<I", table, 8)
+if sys.argv[4] == "Q3F_THREE_POSITION":
+    tokens.append(int(re.search(r"third token=(\d+)", host).group(1)))
 pool = 12 + 4 * (count + 1)
 seen = re.findall(
     r"qwen-real: piece token (\d+)\n.*?qwen-real: piece bytes (\d+)\n"

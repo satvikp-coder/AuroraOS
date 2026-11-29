@@ -93,13 +93,13 @@ void __attribute__((section(".text._start"))) _start(u64 mode)
                             arena->hdr.num_heads != 16 ||
                             arena->hdr.num_kv_heads != 8 || arena->hdr.head_dim != 128))
         result = Q3M_E_DIMS;
-#ifdef Q3F_TWO_POSITION
+#ifdef Q3F_COMPACT_HISTORY
     unsigned allocated = 0;
     while (result == Q3M_OK && allocated < 4) {
         /* BOUNDED_ALLOC encodes VMM_ATTR_NORMAL_RW (1) above the byte count. */
         i64 va = sc(SYS_MEM, 10, (1ULL << 48) | Q3F_HISTORY_SLAB_BYTES, 0, 0, 0);
         if (va <= 0) result = Q3M_E_BOUNDS;
-        else arena->history[allocated++] = (float *)(uintptr_t)va;
+        else arena->history[allocated++] = (void *)(uintptr_t)va;
     }
 #endif
     if (result == Q3M_OK) {
@@ -122,7 +122,7 @@ void __attribute__((section(".text._start"))) _start(u64 mode)
         result = verify_piece(next, arena->read_buf, sizeof(arena->read_buf));
 #endif
     union { float value; uint32_t bits; } logit = { .value = arena->last_logit };
-#ifdef Q3F_TWO_POSITION
+#if defined(Q3F_TWO_POSITION) || defined(Q3F_THREE_POSITION)
 #ifndef Q3F_CHECK_PROMPT
     uint32_t second = 0;
     if (result == Q3M_OK) {
@@ -139,6 +139,20 @@ void __attribute__((section(".text._start"))) _start(u64 mode)
             sayn("qwen-real: second logit bits ", score.bits);
         }
     }
+#ifdef Q3F_THREE_POSITION
+    if (result == Q3M_OK) {
+        uint32_t third = 0;
+        result = q3f_forward_token(arena, model_read, &object, second, 2, &third);
+        if (result == Q3M_OK) {
+            union { float value; uint32_t bits; } score = { .value = arena->last_logit };
+            sayn("qwen-real: third token ", third);
+            sayn("qwen-real: third logit bits ", score.bits);
+#ifdef Q3F_CHECK_PIECES
+            result = verify_piece(third, arena->read_buf, sizeof(arena->read_buf));
+#endif
+        }
+    }
+#endif
 #endif
     while (allocated) {
         if (sc(SYS_MEM, 11, (i64)arena->history[--allocated], 0, 0, 0) != 0) quit(3);
