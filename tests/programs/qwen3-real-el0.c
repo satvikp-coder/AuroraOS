@@ -36,7 +36,8 @@ void __attribute__((section(".text._start"))) _start(u64 mode)
     uint32_t next = 0;
     int result = q3f_load_index(arena, model_read, &object, info.size);
     if (result == Q3M_OK && (arena->hdr.num_layers != 28 || arena->hdr.hidden_dim != 1024 ||
-                            arena->hdr.vocab_size != 151936 || arena->hdr.num_heads != 16 ||
+                            arena->hdr.intermediate_dim != 3072 || arena->hdr.vocab_size != 151936 ||
+                            arena->hdr.num_heads != 16 ||
                             arena->hdr.num_kv_heads != 8 || arena->hdr.head_dim != 128))
         result = Q3M_E_DIMS;
 #ifdef Q3F_TWO_POSITION

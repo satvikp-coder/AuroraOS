@@ -500,7 +500,7 @@ static inline int q3f_forward_token_impl(struct q3f_arena *a, q3m_read_fn rd, vo
         for (uint32_t h = 0; h < NH; ++h) {
             const float *qh = a->q + h * HD;
             uint32_t kvh = h / KV_MUL;
-            float max_att = -1e30f;
+            float max_att = 0.0f;
             for (uint32_t t = 0; t <= pos; ++t) {
                 const float *kh = keys[t] + kvh * HD;
                 float score = 0.0f;
@@ -508,7 +508,7 @@ static inline int q3f_forward_token_impl(struct q3f_arena *a, q3m_read_fn rd, vo
                 score *= inv_sqrt_hd;
                 if (!__builtin_isfinite(score)) return Q3M_E_FORMAT;
                 a->att[t] = score;
-                if (score > max_att) max_att = score;
+                if (t == 0 || score > max_att) max_att = score;
             }
             float sum_exp = 0.0f;
             for (uint32_t t = 0; t <= pos; ++t) {
@@ -561,7 +561,7 @@ static inline int q3f_forward_token_impl(struct q3f_arena *a, q3m_read_fn rd, vo
     uint32_t best_id = 0;
     if (a->lm_head.storage != Q3M_STORAGE_SHIFT_I8)
         return q3f_v3_scores(&a->lm_head, rd, ctx, a->read_buf, a->x, 0, out_next_token, &a->last_logit);
-    float best_logit = -1e30f;
+    float best_logit = 0.0f;
     for (uint32_t r = 0; r < V;) {
         uint32_t cnt = V - r;
         if (cnt > batch) cnt = batch;
@@ -572,7 +572,7 @@ static inline int q3f_forward_token_impl(struct q3f_arena *a, q3m_read_fn rd, vo
             float sum = 0.0f;
             for (uint32_t c = 0; c < H; ++c) sum += (float)wrow[c] * a->x[c];
             if (!__builtin_isfinite(sum)) return Q3M_E_FORMAT;
-            if (sum > best_logit) {
+            if (r + b == 0 || sum > best_logit) {
                 best_logit = sum;
                 best_id = r + b;
             }
