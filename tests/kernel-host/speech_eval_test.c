@@ -39,23 +39,31 @@ int main(void)
     audio_vad_state_t vst;
     audio_vad_init(&vst, &vcfg);
 
-    /* Register 3 distinct command classes */
+    /* Register 7 distinct command classes with well-separated acoustic features */
     int16_t base_home[320], base_notes[320], base_timer[320];
-    for (size_t i = 0; i < 320; i++) base_home[i]  = ((i / 16) % 2 == 0) ? 3000 : -3000;
-    for (size_t i = 0; i < 320; i++) base_notes[i] = ((i / 3) % 2 == 0) ? 3000 : -3000;
-    for (size_t i = 0; i < 320; i++) base_timer[i] = (i % 3 == 1) ? -3000 : 3000;
+    int16_t base_calc[320], base_clock[320], base_start[320], base_search[320];
+    for (size_t i = 0; i < 320; i++) base_home[i]   = ((i / 16) % 2 == 0) ? 3000 : -3000;
+    for (size_t i = 0; i < 320; i++) base_notes[i]  = ((i / 3) % 2 == 0) ? 3000 : -3000;
+    for (size_t i = 0; i < 320; i++) base_timer[i]  = (i % 3 == 1) ? -3000 : 3000;
+    for (size_t i = 0; i < 320; i++) base_calc[i]   = ((i / 10) % 2 == 0) ? 9000 : -9000;
+    for (size_t i = 0; i < 320; i++) base_clock[i]  = ((i / 6) % 2 == 0) ? 6000 : -6000;
+    for (size_t i = 0; i < 320; i++) base_start[i]  = (i % 5 == 0) ? -12000 : 12000;
+    for (size_t i = 0; i < 320; i++) base_search[i] = ((i % 2) == 0) ? 18000 : -18000;
 
     struct skw_table tbl;
     skw_table_init(&tbl);
-    struct skw_vec vh, vn, vt;
-    extract_vec(base_home, 320, &vh);
-    extract_vec(base_notes, 320, &vn);
-    extract_vec(base_timer, 320, &vt);
-    skw_add_template(&tbl, SKW_CMD_HOME, &vh);
-    skw_add_template(&tbl, SKW_CMD_OPEN_NOTES, &vn);
-    skw_add_template(&tbl, SKW_CMD_CANCEL_TIMER, &vt);
+    const int16_t *bases[7] = { base_home, base_notes, base_timer, base_calc, base_clock, base_start, base_search };
+    const enum skw_cmd expected_cmds[7] = {
+        SKW_CMD_HOME, SKW_CMD_OPEN_NOTES, SKW_CMD_CANCEL_TIMER,
+        SKW_CMD_OPEN_CALC, SKW_CMD_OPEN_CLOCK, SKW_CMD_START_TIMER, SKW_CMD_SEARCH_APPS
+    };
+    for (int c = 0; c < 7; ++c) {
+        struct skw_vec v;
+        extract_vec(bases[c], 320, &v);
+        skw_add_template(&tbl, (uint8_t)expected_cmds[c], &v);
+    }
 
-    struct aura_caps caps = { .pages = 1, .timer = 1, .notes = 1, .calculator = 1, .files = 1 };
+    struct aura_caps caps = { .pages = 1, .timer = 1, .notes = 1, .calculator = 1, .files = 1, .clock_app = 1 };
     struct bp_env env = {
         .caps = &caps, .lookup = eval_lookup,
         .nav_service = 1, .timer_service = 1, .review_path = 1, .passport = 1, .trail = 1
@@ -67,11 +75,10 @@ int main(void)
     struct sa_result res;
     uint64_t nonce = 100;
 
-    /* 1. Positive corpus: 3 commands x 4 amplitude/noise perturbations = 12 utterances */
-    const int16_t *bases[3] = { base_home, base_notes, base_timer };
-    const enum skw_cmd expected_cmds[3] = { SKW_CMD_HOME, SKW_CMD_OPEN_NOTES, SKW_CMD_CANCEL_TIMER };
-    int tp = 0, total_pos = 12;
-    for (int c = 0; c < 3; ++c) {
+    /* 1. Positive corpus: 7 commands x 4 amplitude/noise perturbations = 28 utterances */
+    int tp = 0, total_pos = 28;
+    for (int c = 0; c < 7; ++c) {
+        int cmd_tp = 0;
         for (int v = 0; v < 4; ++v) {
             int16_t utt[320];
             int scale_num = 8 + v; /* 0.8x to 1.1x amplitude */
@@ -83,14 +90,17 @@ int main(void)
             }
             audio_vad_init(&vst, &vcfg);
             int rc = sa_run_turn(&vst, &vcfg, &tbl, utt, 320, &env, &rp, BP_SHELL_PID, 1, nonce++, tts, TTS_MAX_SAMPLES, &res);
-            if (rc == SA_OK && res.kw.cmd == expected_cmds[c] && res.broker.decision == BP_ALLOW_NOW)
+            if (rc == SA_OK && res.kw.cmd == expected_cmds[c] && res.broker.decision == BP_ALLOW_NOW) {
                 tp++;
+                cmd_tp++;
+            }
         }
+        CHECK("per-command accuracy 4/4", cmd_tp == 4);
     }
-    CHECK("positive corpus 12/12 recognized and authorized", tp == total_pos);
+    CHECK("positive corpus 28/28 recognized and authorized", tp == total_pos);
 
-    /* 2. Negative/OOV corpus: silence, DC offset, impulses, and out-of-vocabulary tones -> 0 false accepts */
-    int fp = 0, total_neg = 8;
+    /* 2. Negative/OOV corpus: silence, DC offset, impulses, low hum, OOV frequencies -> 0 false accepts */
+    int fp = 0, total_neg = 12;
     for (int n = 0; n < total_neg; ++n) {
         int16_t neg[320];
         for (size_t i = 0; i < 320; ++i) {
@@ -105,7 +115,12 @@ int main(void)
         if (rc == SA_OK && res.broker.decision == BP_ALLOW_NOW)
             fp++;
     }
-    CHECK("negative/OOV corpus 0/8 false accepts", fp == 0);
+    CHECK("negative/OOV corpus 0/12 false accepts", fp == 0);
+
+    /* 3. Locked-session policy: valid speech while locked must be denied fail-closed */
+    audio_vad_init(&vst, &vcfg);
+    int locked_rc = sa_run_turn_ex(&vst, &vcfg, &tbl, base_home, 320, &env, &rp, BP_SHELL_PID, 1, nonce++, 1, tts, TTS_MAX_SAMPLES, &res);
+    CHECK("locked session denied with Denied cue", locked_rc == SA_DENIED && strcmp(res.spoken_cue, "Denied") == 0 && res.tts_samples > 0);
 
     printf("speech_eval: tp=%d/%d fp=%d/%d (%d passed, %d failed)\n", tp, total_pos, fp, total_neg, passed, failed);
     return failed ? 1 : 0;
