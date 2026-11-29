@@ -394,6 +394,29 @@ int main(void)
     shell_handle(&sh, &((struct input_event){ .kind = IN_KEY_DOWN, .key = KEY_ENTER }));
     CHECK("Allow Mic approves prompt", shell_mic_take_decision(&sh, &dp, &dpid, &dgen, &dallow) == 1 && dallow == 1 && dgen == 3);
 
+    CHECK("request opens", shell_mic_prompt_open(&sh, 601, 7, 5, "Aura") == 0);
+    CHECK("only bound instance sees pending",
+          shell_mic_consume_for(&sh, 601, 7, 5) == MIC_REQUEST_PENDING &&
+          shell_mic_consume_for(&sh, 601, 7, 6) == MIC_REQUEST_DENIED);
+    shell_handle(&sh, &((struct input_event){ .kind = IN_KEY_DOWN, .key = KEY_TAB }));
+    shell_handle(&sh, &((struct input_event){ .kind = IN_KEY_DOWN, .key = KEY_ENTER }));
+    CHECK("unconsumed allow cannot be replaced or stolen",
+          shell_mic_prompt_open(&sh, 602, 8, 6, "Other") < 0 &&
+          shell_mic_consume_for(&sh, 602, 7, 5) == MIC_REQUEST_DENIED &&
+          shell_mic_consume_for(&sh, 601, 8, 5) == MIC_REQUEST_DENIED);
+    shell_mic_owner_gone(&sh, 7, 4);
+    CHECK("allow is one shot",
+          shell_mic_consume_for(&sh, 601, 7, 5) == MIC_REQUEST_ALLOWED &&
+          shell_mic_consume_for(&sh, 601, 7, 5) == MIC_REQUEST_DENIED);
+    CHECK("request opens before owner exits", shell_mic_prompt_open(&sh, 601, 7, 5, "Aura") == 0);
+    shell_handle(&sh, &((struct input_event){ .kind = IN_KEY_DOWN, .key = KEY_TAB }));
+    shell_handle(&sh, &((struct input_event){ .kind = IN_KEY_DOWN, .key = KEY_ENTER }));
+    shell_mic_owner_gone(&sh, 7, 5);
+    CHECK("exit drops unconsumed allow", shell_mic_consume_for(&sh, 601, 7, 5) == MIC_REQUEST_DENIED);
+    CHECK("request opens before lock", shell_mic_prompt_open(&sh, 601, 7, 6, "Aura") == 0);
+    CHECK("lock clears pending identity and modal", shell_pin_lock(&sh) == PIN_OK &&
+          !sh.mic_prompt_open && !sh.mic_req_gen && !sh.mic_perm_decision);
+
     printf("shell: %d passed, %d failed\n", passed, failed);
     free(base);
     return failed ? 1 : 0;

@@ -20,6 +20,7 @@
 #include <timersys.h>
 #include <ledger.h>
 #include <vsnd.h>
+#include <audiosys.h>
 
 /* The shell's own identity for the settings registry. Kernel code (this file, at boot) grants it appearance and attention rights, and NOT the
  * system right: the registry, not the UI, decides, so the Aura-mode setting stays refused. No process can ever hold this principal. */
@@ -178,7 +179,7 @@ static const char *client_name(uint8_t pid) { struct proc *p = proc_get(pid); re
  * the event was consumed and the shell must not see it. */
 static int route_client(const struct input_event *e)
 {
-    int blocked = SH.about_open || SH.corner_open || SH.review_open || shell_is_locked(&SH);     /* a modal (review or PIN lock included) withholds EVERYTHING from clients */
+    int blocked = SH.about_open || SH.corner_open || SH.review_open || SH.mic_prompt_open || shell_is_locked(&SH);     /* a modal (review or PIN lock included) withholds EVERYTHING from clients */
     switch (e->kind) {
     case IN_PTR_MOVE:
         if (!blocked) ui_sys_pointer(e->x, e->y, 0, 0);
@@ -205,6 +206,31 @@ static int route_client(const struct input_event *e)
     }
 }
 static int up;
+static int mic_needs_present;
+
+int audio_mic_request(struct proc *p)
+{
+    if (!up || (!SH.caps.keyboard && !SH.caps.pointer)) return AE_ENOSYS;
+    if (proc_get(p->pid) != p || shell_is_locked(&SH)) return AE_EPERM;
+    if (shell_mic_prompt_open(&SH, p->principal, (uint32_t)p->pid, p->gen, p->name)) return AE_EAGAIN;
+    mic_needs_present = 1;
+    return AE_OK;
+}
+
+int audio_mic_consume(struct proc *p)
+{
+    if (!up || proc_get(p->pid) != p || shell_is_locked(&SH)) return AE_EPERM;
+    int decision = shell_mic_consume_for(&SH, p->principal, (uint32_t)p->pid, p->gen);
+    if (decision == MIC_REQUEST_PENDING) return AE_EAGAIN;
+    return decision == MIC_REQUEST_ALLOWED ? AE_OK : AE_EPERM;
+}
+
+void audio_mic_revoke(uint32_t principal)
+{
+    if (up && SH.mic_req_principal == principal)
+        shell_mic_owner_gone(&SH, SH.mic_req_pid, SH.mic_req_gen);
+}
+
 
 static void present(void)
 {
@@ -342,7 +368,19 @@ void shell_loop(struct input_state *in)
         /* Execute broker-approved requests of EL0 clients that are STILL the same live instance BEFORE reading input, and show the result at once: the user's
          * next click is then resolved against the screen they actually see, and a press that began on the old layout is dropped (an EL0 navigation must never
          * redirect a click onto a control of a screen the user has not seen). */
-        if (broker_drain(&SH) > 0) { SH.fx.pressed = -1; if (SH.dirty) present(); }
+        if (mic_needs_present) {
+            mic_needs_present = 0;
+            if (SH.mic_prompt_open) {
+                /* Input queued before this modal was visible cannot approve it. */
+                struct input_event stale;
+                vinput_poll(in);
+                while (input_pop(in, &stale)) {}
+                const struct gfx_surface *surface = gfx_get_surface();
+                if (surface && shell_draw(&SH, surface) == GFX_OK) gfx_present(NULL);
+                else audio_mic_revoke(SH.mic_req_principal);
+            }
+        }
+        if (!SH.mic_prompt_open && broker_drain(&SH) > 0) { SH.fx.pressed = -1; if (SH.dirty) present(); }
         shell_set_now_ms(&SH, timersys_now_ms());                /* the time of the input about to be handled: the review windows are judged against it */
         vinput_poll(in);
         struct input_event e;

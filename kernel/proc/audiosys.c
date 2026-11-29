@@ -59,9 +59,17 @@ int64_t audio_syscall(struct proc *p, uint64_t op, uint64_t a1, uint64_t a2, uin
         return map_cap_err(vsnd_capture_prepare(h, owner, (uint32_t)a3));
     }
 
+    case AUDIO_OP_MIC_REQUEST:
+        if (!principal_assignable(p->principal) || p->pid <= 0 || !p->gen ||
+            !vsnd_can_record(p->principal)) return AE_EPERM;
+        return audio_mic_request(p);
+
     case AUDIO_OP_CAP_START: {
         if (p->principal == PRINCIPAL_NONE) return AE_EPERM;
         struct cap_handle h = { (size_t)a1, a2 };
+        if (!principal_assignable(p->principal) || !vsnd_can_record(p->principal)) return AE_EPERM;
+        int permission = audio_mic_consume(p);
+        if (permission != AE_OK) return permission;
         return map_cap_err(vsnd_capture_start(h, owner));
     }
 
