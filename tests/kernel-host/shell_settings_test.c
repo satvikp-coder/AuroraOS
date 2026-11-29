@@ -25,6 +25,7 @@ static int settings_valid_fake(uint32_t id, uint64_t v)
     case SET_FOCUS_MODE: return v <= 3;
     case SET_AURA_MODE: return v <= 2;
     case SET_NOTIFICATIONS: return v <= 2;
+    case SET_SPACE: return v < SHELL_SPACES;
     default: return 0;
     }
 }
@@ -32,7 +33,7 @@ static int settings_valid_fake(uint32_t id, uint64_t v)
 /* ---- a fake registry ---- */
 static uint32_t vals[8];
 static int fail_next, calls_set, calls_reset, calls_get, deny_id, mode_version;
-static int f_get(uint32_t id, uint32_t *v) { calls_get++; if (id < 1 || id > 6) return SETTINGS_EID; *v = vals[id]; return SETTINGS_OK; }
+static int f_get(uint32_t id, uint32_t *v) { calls_get++; if (id < 1 || id > SET_SPACE) return SETTINGS_EID; *v = vals[id]; return SETTINGS_OK; }
 static int f_set(uint32_t id, uint32_t v)
 {
     calls_set++;
@@ -215,6 +216,31 @@ int main(void)
         key(KEY_ENTER, 0);
         CHECK("Enter on a focused control works on Settings (focus must be on a control: no crash, state valid)", sh.screen == SCR_SETTINGS || sh.screen == SCR_HOME || sh.screen == SCR_SPACES || sh.screen == SCR_INDEX);
     }
+
+    /* Space selection shares the Settings store and reports the real result. */
+    fresh(&STORE);
+    vals[SET_SPACE] = 1;
+    CHECK("boot restores the saved Space without rewriting the registry",
+          shell_restore_space(&sh, 1) && sh.space == 1 && calls_set == 0 &&
+          strstr(set_status_probe(), "Space saved"));
+    CHECK("invalid stored or selected Space leaves the previous state intact",
+          !shell_restore_space(&sh, SHELL_SPACES) && !shell_select_space(&sh, SHELL_SPACES) &&
+          sh.space == 1 && calls_set == 0);
+    shell_go(&sh, SCR_SPACES);
+    fail_next = 1;
+    CHECK("a failed save keeps the selection for the session and reports the failure",
+          click(SID_SPACE_BASE + 2) && sh.space == 2 && calls_set == 1 && vals[SET_SPACE] == 1 &&
+          strstr(set_status_probe(), "Space could not be saved"));
+    CHECK("selecting the same Space again retries the failed save",
+          click(SID_SPACE_BASE + 2) && sh.space == 2 && calls_set == 2 && vals[SET_SPACE] == 2 &&
+          strstr(set_status_probe(), "Space saved"));
+    shell_go(&sh, SCR_HOME);
+    CHECK("Home shows the saved Space and the durable status",
+          strstr(set_status_probe(), "Projects") && strstr(set_status_probe(), "Space saved"));
+    fresh(NULL);
+    CHECK("diskless selection stays session-only",
+          shell_select_space(&sh, 3) && sh.space == 3 && calls_set == 0 &&
+          strstr(set_status_probe(), "Space is session-only"));
 
     /* ---- churn ---- */
     {
