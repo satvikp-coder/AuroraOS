@@ -13,6 +13,8 @@ cc $CFLAGS -o "$OUT/policy_test" "$ROOT/tests/kernel-host/policy_test.c" "$ROOT/
 cc $CFLAGS -o "$OUT/elf_test" "$ROOT/tests/kernel-host/elf_test.c" "$ROOT/kernel/proc/elf.c"
 cc $CFLAGS -o "$OUT/uvlayout_test" "$ROOT/tests/kernel-host/uvlayout_test.c"
 cc $CFLAGS -o "$OUT/heapacct_test" "$ROOT/tests/kernel-host/heapacct_test.c"
+cc $CFLAGS -o "$OUT/mkmodel_stream" "$ROOT/tests/tools/mkmodel.c" "$ROOT/kernel/fs/modelstore.c" "$ROOT/kernel/crypto/sha256.c"
+python3 -B "$ROOT/tests/kernel-host/mkmodel_stream_test.py" "$OUT/mkmodel_stream"
 cc $CFLAGS -o "$OUT/modelstore_test" "$ROOT/tests/kernel-host/modelstore_test.c" "$ROOT/kernel/fs/modelstore.c" "$ROOT/kernel/crypto/sha256.c"
 monocypher="$ROOT/third_party/monocypher/src"
 cc $CFLAGS -I"$monocypher" -I"$monocypher/optional" -o "$OUT/model_signed_volume_test" \
