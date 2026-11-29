@@ -95,6 +95,24 @@ static void churn_step(void)
 
 /* Free the slot of every process that has finished or faulted (kernel code only: there is no syscall for this). */
 static struct shell SH;
+#if defined(AURORA_SHELL_CLIENTS) && (AURORA_SHELL_CLIENTS & 8388608)
+#define MIC_TEST_PRINCIPAL 611u
+static unsigned mic_test_launches, mic_test_frames;
+static void mic_test_launch(void)
+{
+    const char *name = mic_test_launches ? "mic_again" : "mic_first";
+    int pid = 0, detail = 0;
+    if (vsnd_grant_audio(MIC_TEST_PRINCIPAL, AUDIO_CAP_RECORD) ||
+        launch_register(name, "micclient.elf", MIC_TEST_PRINCIPAL, mic_test_launches + 1) != LAUNCH_OK ||
+        launch_app(name, &pid, &detail) != LAUNCH_OK) {
+        console_puts("mic fixture launch failed\n");
+        return;
+    }
+    mic_test_launches++;
+    console_puts("mic fixture instance pid="); console_dec((uint64_t)pid);
+    console_puts(" gen="); console_dec(proc_get(pid)->gen); console_puts("\n");
+}
+#endif
 static void reap(void)
 {
     for (int pid = 1; pid <= PROC_MAX; pid++) {
@@ -110,7 +128,14 @@ static void reap(void)
         vsnd_revoke_audio(p->principal);                         /* revoke audio capabilities for this principal */
         shell_mic_owner_gone(&SH, (uint32_t)pid, p->gen);        /* clear compositor listening indicator on exit */
         shell_review_requester_gone(&SH, (uint32_t)pid, p->gen);  /* a review it asked for dies with it */
+#if defined(AURORA_SHELL_CLIENTS) && (AURORA_SHELL_CLIENTS & 8388608)
+        int replace_mic = p->principal == MIC_TEST_PRINCIPAL && mic_test_launches == 1 &&
+                          p->state == PROC_TERMINATED && !p->exit_code;
+#endif
         proc_destroy(pid);
+#if defined(AURORA_SHELL_CLIENTS) && (AURORA_SHELL_CLIENTS & 8388608)
+        if (replace_mic) mic_test_launch();
+#endif
     }
 }
 
@@ -348,6 +373,9 @@ void shell_loop(struct input_state *in)
     console_puts(" pointers="); console_dec((uint64_t)vi->pointers); console_puts("\n");
 #ifdef AURORA_SHELL_CLIENTS
     launch_clients();
+#if AURORA_SHELL_CLIENTS & 8388608
+    mic_test_launch();
+#endif
 #endif
     sched_set_preempt(1, SHELL_QUANTUM_TICKS);
     int timer_on = 1;
@@ -376,7 +404,12 @@ void shell_loop(struct input_state *in)
                 vinput_poll(in);
                 while (input_pop(in, &stale)) {}
                 const struct gfx_surface *surface = gfx_get_surface();
-                if (surface && shell_draw(&SH, surface) == GFX_OK) gfx_present(NULL);
+                if (surface && shell_draw(&SH, surface) == GFX_OK) {
+                    gfx_present(NULL);
+#if defined(AURORA_SHELL_CLIENTS) && (AURORA_SHELL_CLIENTS & 8388608)
+                    console_puts("mic fixture presented "); console_dec(++mic_test_frames); console_puts("\n");
+#endif
+                }
                 else audio_mic_revoke(SH.mic_req_principal);
             }
         }
@@ -385,6 +418,16 @@ void shell_loop(struct input_state *in)
         vinput_poll(in);
         struct input_event e;
         while (input_pop(in, &e)) { if (!route_client(&e)) shell_handle(&SH, &e); }
+#if defined(AURORA_SHELL_CLIENTS) && (AURORA_SHELL_CLIENTS & 8388608)
+        static int signalled;
+        if (!signalled && mic_test_frames == 3 && SH.mic_perm_decision == 1 &&
+            SH.mic_req_principal == MIC_TEST_PRINCIPAL) {
+            fs_id_t id;
+            signalled = 1;
+            if (fs_create(MIC_TEST_PRINCIPAL, "mic.exit", FS_PERM_DEFAULT, &id) != FS_OK)
+                console_puts("mic fixture signal failed\n");
+        }
+#endif
         { uint32_t d = uip_digest(ui_sys_state()); if (d != cdig) { cdig = d; SH.dirty = 1; } }     /* a client committed, appeared, vanished or changed focus */
         shell_set_uptime(&SH, (uint32_t)((timer_count() - t0) / hz));
         shell_tick(&SH, timersys_now_ms());                      /* timers and the toast follow the monotonic counter, whatever screen is showing */
