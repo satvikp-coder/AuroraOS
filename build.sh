@@ -22,9 +22,25 @@ LD=aarch64-linux-gnu-ld
 OBJCOPY=aarch64-linux-gnu-objcopy
 
 BUILD_DIR="${BUILD_DIR:-build}"
-KERNEL_ELF="$BUILD_DIR/kernel.elf"
-KERNEL_BIN="$BUILD_DIR/kernel.bin"
-MAP_FILE="$BUILD_DIR/kernel.map"
+scale_matrix=0
+if [ "${1-}" = --scale-variants ]; then
+    scale_matrix=1
+    shift
+    if [ "$#" -eq 0 ] || [ -n "$AURORA_PRODUCTION$AURORA_SHELL_TEXT_PCT$AURORA_SHELL_CONTRAST" ]; then
+        echo "scale variants require test builds and explicit PCT_CONTRAST arguments" >&2
+        exit 2
+    fi
+    for variant in "$@"; do
+        case "${variant%_*}" in
+            75|100|125|150|175|200) ;;
+            *) echo "invalid scale variant $variant" >&2; exit 2 ;;
+        esac
+        case "${variant##*_}" in
+            0|1) ;;
+            *) echo "invalid contrast variant $variant" >&2; exit 2 ;;
+        esac
+    done
+fi
 
 # -mgeneral-regs-only: no FP/SIMD in kernel code. -mstrict-align: before the MMU
 # is on all data accesses are Device memory, where unaligned access faults.
@@ -140,15 +156,37 @@ echo "[build] Compiling kernel..."
 for c in kernel/kernel.c kernel/console.c kernel/mm/fdt.c kernel/mm/pmm.c kernel/mm/vmm.c kernel/mm/mmpolicy.c kernel/mm/ro.c kernel/lib.c kernel/proc/aspace.c kernel/proc/proc.c kernel/proc/sched.c kernel/proc/memsys.c kernel/proc/modelsys.c kernel/proc/ipc.c kernel/proc/fssys.c kernel/proc/elf.c kernel/proc/launch.c kernel/proc/apps.c kernel/proc/procsnap.c kernel/proc/procsnap_k.c kernel/proc/rosys.c kernel/settings.c kernel/settingstest.c kernel/loadtest.c kernel/modeltest.c kernel/infertest.c kernel/proctest.c kernel/drivers/virtio_blk.c kernel/drivers/fwcfg.c kernel/drivers/fwcfg_proto.c kernel/drivers/virtio_mmio.c kernel/drivers/virtio_input.c kernel/drivers/virtqueue.c kernel/drivers/virtio_snd.c kernel/input/input_core.c kernel/input/ui_focus.c kernel/ui/ui_scene.c kernel/ui/ui_demo.c kernel/ui/gfx_bench.c kernel/ui/index_model.c kernel/ui/shell.c kernel/ui/hold.c kernel/ui/shell_run.c kernel/ui/ui_proto.c kernel/ui/ui_sys.c kernel/ui/aura_cmd.c kernel/ui/passport.c kernel/ui/trail.c kernel/ui/timersvc.c kernel/proc/timersys.c kernel/proc/audiosys.c kernel/ui/ledger_store.c kernel/ui/ledger_kernel.c kernel/ui/review.c kernel/ui/broker_policy.c kernel/ui/aura_exec.c kernel/ui/broker_kernel.c kernel/input/input_demo.c kernel/gfx/gfx.c kernel/gfx/gfx_draw.c kernel/gfx/gfx_region.c kernel/gfx/gfx_shape.c kernel/gfx/gfx_text.c kernel/gfx/font_noto_mono.c kernel/blktest.c kernel/fs/afs.c kernel/fs/modelstore.c kernel/fs/model_signed_volume.c kernel/fs/modelvol.c kernel/crypto/sha256.c third_party/monocypher/src/monocypher.c third_party/monocypher/src/optional/monocypher-ed25519.c kernel/fstest.c kernel/fsproctest.c kernel/irq.c kernel/irqtest.c kernel/arch/aarch64/gicv2.c kernel/arch/aarch64/timer.c \
          kernel/mm/selftest.c kernel/arch/aarch64/exceptions.c; do
     o="$BUILD_DIR/$(basename "$c" .c).o"
-    $CC $CFLAGS -c "$c" -o "$o"
+    # Only shell_run.c uses the scale fixture defines. Keep its normal
+    # position in the link order while compiling it per variant below.
+    if [ "$scale_matrix" -eq 0 ] || [ "$c" != kernel/ui/shell_run.c ]; then
+        $CC $CFLAGS -c "$c" -o "$o"
+    fi
     OBJS="$OBJS $o"
 done
 
-echo "[build] Linking kernel..."
-$LD -z max-page-size=4096 -T kernel/linker.ld -o "$KERNEL_ELF" $OBJS -Map "$MAP_FILE"
+link_kernel()
+{
+    output_dir=$1
+    KERNEL_ELF="$output_dir/kernel.elf"
+    KERNEL_BIN="$output_dir/kernel.bin"
+    MAP_FILE="$output_dir/kernel.map"
+    mkdir -p "$output_dir"
+    echo "[build] Linking kernel..."
+    $LD -z max-page-size=4096 -T kernel/linker.ld -o "$KERNEL_ELF" $OBJS -Map "$MAP_FILE"
+    echo "[build] Creating raw binary..."
+    $OBJCOPY -O binary "$KERNEL_ELF" "$KERNEL_BIN"
+    echo "[build] Done: $KERNEL_ELF ($KERNEL_BIN)"
+    ls -la "$KERNEL_ELF" "$KERNEL_BIN"
+}
 
-echo "[build] Creating raw binary..."
-$OBJCOPY -O binary "$KERNEL_ELF" "$KERNEL_BIN"
-
-echo "[build] Done: $KERNEL_ELF ($KERNEL_BIN)"
-ls -la "$KERNEL_ELF" "$KERNEL_BIN"
+if [ "$scale_matrix" -eq 1 ]; then
+    for variant in "$@"; do
+        pct=${variant%_*}
+        hc=${variant##*_}
+        $CC $CFLAGS -DAURORA_SHELL_TEXT_PCT="$pct" -DAURORA_SHELL_CONTRAST="$hc" \
+            -DAURORA_SHELL_LAYOUT_LOG=1 -c kernel/ui/shell_run.c -o "$BUILD_DIR/shell_run.o"
+        link_kernel "$BUILD_DIR/v$variant"
+    done
+else
+    link_kernel "$BUILD_DIR"
+fi
