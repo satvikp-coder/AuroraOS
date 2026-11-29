@@ -235,6 +235,9 @@ static inline int q3f_v3_scores(const struct q3m_tensor_desc *d, q3m_read_fn rd,
     int bf16 = d->storage == Q3M_STORAGE_BF16;
     uint32_t width = bf16 ? 2u : 1u, cols = d->cols;
     if (!d->rows || !cols || cols > Q3M_MAX_INTER) return Q3M_E_DIMS;
+    if (!out && (!best_id || !best_logit)) return Q3M_E_ARG;
+    uint32_t winning_id = 0;
+    float winning_logit = 0.0f;
     uint32_t row_bytes = cols * width;
     uint64_t codes = d->offset + (bf16 ? 0 : (uint64_t)d->rows * 4u);
     enum { SCALE_ROWS = 64 };
@@ -296,12 +299,16 @@ static inline int q3f_v3_scores(const struct q3m_tensor_desc *d, q3m_read_fn rd,
             if (!__builtin_isfinite(score)) return Q3M_E_FORMAT;
             if (out) {
                 out[row + b] = score;
-            } else if (row + b == 0 || score > *best_logit) {
-                *best_logit = score;
-                *best_id = row + b;
+            } else if (row + b == 0 || score > winning_logit) {
+                winning_logit = score;
+                winning_id = row + b;
             }
         }
         row += count;
+    }
+    if (!out) {
+        *best_id = winning_id;
+        *best_logit = winning_logit;
     }
     return Q3M_OK;
 }

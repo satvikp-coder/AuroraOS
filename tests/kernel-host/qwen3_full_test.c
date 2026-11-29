@@ -163,6 +163,39 @@ static void test_synthetic(struct q3f_arena *a, uint32_t version)
     }
 }
 
+static void test_v3_atomic_selection(void)
+{
+    enum { COLS = 3072 };
+    uint8_t data[8 + 2 * COLS], scratch[Q3M_CHUNK];
+    float x[COLS];
+    for (unsigned i = 0; i < COLS; ++i) x[i] = 1.0f;
+    put_le32(data, 0x3f800000);
+    put_le32(data + 4, 0x3f800000);
+    memset(data + 8, 1, COLS);
+    memset(data + 8 + COLS, 2, COLS);
+    struct q3m_tensor_desc d = { .rows = 2, .cols = COLS, .bytes = sizeof data,
+                                 .storage = Q3M_STORAGE_ROW_I8_F32 };
+    struct mem_ctx mc = { data, 8 + COLS };
+    uint32_t id = 99;
+    float score = -99.0f;
+    CHECK("failed vocabulary read after one score publishes neither result",
+          q3f_v3_scores(&d, mem_rd, &mc, scratch, x, NULL, &id, &score) == Q3M_E_READ &&
+          id == 99 && score == -99.0f);
+
+    mc.size = sizeof data;
+    data[sizeof data - 1] = 128;
+    id = 99;
+    score = -99.0f;
+    CHECK("invalid final vocabulary row publishes neither result",
+          q3f_v3_scores(&d, mem_rd, &mc, scratch, x, NULL, &id, &score) == Q3M_E_FORMAT &&
+          id == 99 && score == -99.0f);
+
+    data[sizeof data - 1] = 2;
+    CHECK("complete vocabulary scan publishes the winning ID and score",
+          q3f_v3_scores(&d, mem_rd, &mc, scratch, x, NULL, &id, &score) == Q3M_OK &&
+          id == 1 && score == 2 * COLS);
+}
+
 static void test_bf16_wide_row(void)
 {
     enum { WIDTH = 3072 };
@@ -210,6 +243,7 @@ int main(int argc, char **argv)
     test_synthetic(a, 2);
     test_synthetic(a, 3);
     test_bf16_wide_row();
+    test_v3_atomic_selection();
 
     if (argc > 1) {
         FILE *fp = fopen(argv[1], "rb");
