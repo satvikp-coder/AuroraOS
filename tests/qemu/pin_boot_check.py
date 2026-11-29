@@ -120,6 +120,7 @@ def main():
     elif args.scenario == "threshold":
         check(count_is(4), "same disk retains four wrong attempts after reboot")
         idle = dialog_pixels()
+        (args.directory / "pin-ready.rgb").write_bytes(idle)
         for count in range(5, 9):
             wrong_to(count)
             check(until(lambda: dialog_pixels() != idle), "threshold enables the cooldown dialog")
@@ -135,11 +136,14 @@ def main():
         check(count_is(0), "read-only submission leaves the live credential unchanged")
     else:
         check(count_is(8), "boot restores the higher count from the same disk")
-        cooldown = dialog_pixels()
+        idle = (args.directory / "pin-ready.rgb").read_bytes()
+        check(dialog_pixels() != idle, "reboot starts with a cooldown dialog")
         enter_pin(FIXTURE_PIN)
-        check(is_locked() and count_is(8), "correct PIN during cooldown cannot reset the durable count")
-        check(until(lambda: dialog_pixels() != cooldown, timeout=25) and is_locked(),
+        # The PIN field can briefly redraw masked digits while the cooldown is
+        # active. Wait for the known empty, ready-to-enter-PIN dialog.
+        check(until(lambda: dialog_pixels() == idle, timeout=25) and is_locked(),
               "reconstructed cooldown expires while the session stays locked")
+        check(count_is(8), "correct PIN during cooldown did not reset the durable count")
         enter_pin(FIXTURE_PIN)
         check(until(lambda: count_is(0)) and until(lambda: not is_locked()),
               "correct PIN persists the reset before the lock clears")
