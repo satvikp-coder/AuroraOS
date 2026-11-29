@@ -162,6 +162,8 @@ cc $CFLAGS -o "$OUT/qwen3_generate_test" "$ROOT/tests/kernel-host/qwen3_generate
 "$OUT/qwen3_generate_test"
 cc $CFLAGS -o "$OUT/model_shed_test" "$ROOT/tests/kernel-host/model_shed_test.c" "$ROOT/kernel/ui/aura_cmd.c"
 "$OUT/model_shed_test"
+cc $CFLAGS -DQ3F_SINGLE_POSITION -o "$OUT/qwen3_full_compact_test" "$ROOT/tests/kernel-host/qwen3_full_test.c" -lm
+"$OUT/qwen3_full_compact_test"
 cc $CFLAGS -o "$OUT/qwen3_full_test" "$ROOT/tests/kernel-host/qwen3_full_test.c" -lm
 "$OUT/qwen3_full_test"
 cc $CFLAGS -o "$OUT/audiosys_test" "$ROOT/tests/kernel-host/audiosys_test.c" "$ROOT/kernel/proc/audiosys.c"
