@@ -120,6 +120,7 @@ struct shell {
     struct ui_ctx fx;
     char uptime_txt[16];
     char space_txt[32];
+    uint8_t space_store_state;         /* result of restoring or saving the current selection */
     char horizon_txt[40];               /* the Aurora Horizon status text; its only source is the boot result and the input devices found */
     /* Index (search) state: bounded, in memory only */
     char query[IDX_MAX_QUERY + 1];
@@ -267,6 +268,7 @@ int  shell_handle(struct shell *sh, const struct input_event *e);
 /* Navigation. All return 1 if the screen changed. Unknown screens are refused. */
 int  shell_go(struct shell *sh, uint32_t screen);
 int  shell_back(struct shell *sh);
+int  shell_restore_space(struct shell *sh, uint32_t index);                 /* boot: apply a validated stored selection without writing */
 int  shell_select_space(struct shell *sh, uint32_t index);                  /* refuses index >= SHELL_SPACES */
 /* Draw the whole frame (clear + scene + focus ring + pointer). */
 int  shell_draw(struct shell *sh, const struct gfx_surface *s);

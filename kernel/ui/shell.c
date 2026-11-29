@@ -130,13 +130,22 @@ static void build_dock(struct shell *sh)
     }
 }
 
+enum { SPACE_UNSAVED, SPACE_SAVED, SPACE_SAVE_FAILED };
+
+static const char *space_store_label(const struct shell *sh)
+{
+    if (sh->space_store_state == SPACE_SAVED) return "Space saved";
+    if (sh->space_store_state == SPACE_SAVE_FAILED) return "Space could not be saved";
+    return sh->store && sh->store->set ? "Space selection not saved" : "Space is session-only";
+}
+
 static void build_home(struct shell *sh)
 {
     scpy(sh->space_txt, 32, SHELL_SPACE_NAMES[sh->space]);
     card(sh, 40, 96, 456, 200);
     label(sh, 64, 112, 400, 24, "Current Space", 14, PAL(sh)->muted, 0);
     label(sh, 64, 142, 400, 40, sh->space_txt, 24, PAL(sh)->ink, 1);
-    label(sh, 64, 190, 408, 24, "Kept in memory only. Not saved.", 14, PAL(sh)->muted, 0);
+    label(sh, 64, 190, 408, 24, space_store_label(sh), 14, PAL(sh)->muted, 0);
     button(sh, 64, 232, 200, 48, "Change Space", SID_CHANGE_SPACE, 1, UI_LAYER_CONTENT);
 
     card(sh, 40, 320, 456, 296);
@@ -162,12 +171,12 @@ static void build_spaces(struct shell *sh)
 {
     card(sh, 40, 96, 944, 520);
     label(sh, 64, 112, 400, 40, "Spaces", 24, PAL(sh)->ink, 1);
-    label(sh, 64, 156, 880, 24, "Choose a Space. The choice is shown on Home.", 14, PAL(sh)->muted, 0);
+    label(sh, 64, 156, 880, 24, "Choose a Space. Apps are shared across Spaces.", 14, PAL(sh)->muted, 0);
     for (uint32_t i = 0; i < SHELL_SPACES; i++) {
         struct ui_widget *b = button(sh, 64, 196 + (int32_t)i * 72, 400, 56, SHELL_SPACE_NAMES[i], SID_SPACE_BASE + i, 1, UI_LAYER_CONTENT);
         if (b && sh->space == i) b->active = 1;
     }
-    label(sh, 64, 496, 880, 24, "Kept in memory only. Not saved. A Space does not isolate anything yet.", 14, PAL(sh)->muted, 0);
+    label(sh, 64, 496, 880, 24, space_store_label(sh), 14, PAL(sh)->muted, 0);
 }
 
 static void build_index(struct shell *sh)
@@ -389,7 +398,7 @@ static void home_scaled(struct shell *sh, const struct geo *g, int opt)
     y += 12;
     y += sl(sh, lx + 16, y, iw, "Current Space", 14, P->muted, 0) + 2;
     y += sl(sh, lx + 16, y, iw, sh->space_txt, 24, P->ink, 1) + 2;
-    y += sl(sh, lx + 16, y, iw, "Kept in memory only. Not saved.", 14, P->muted, 0) + 8;
+    y += sl(sh, lx + 16, y, iw, space_store_label(sh), 14, P->muted, 0) + 8;
     y += sb(sh, lx + 24, y, bw, 48, "Change Space", SID_CHANGE_SPACE, 1, UI_LAYER_CONTENT);
     card_end(sh, ca, y);
     y += 16 + 16;
@@ -423,13 +432,13 @@ static void spaces_scaled(struct shell *sh, const struct geo *g, int opt)
     struct ui_widget *c = card_s(sh, 40, y, w);
     y += 12;
     y += sl(sh, 56, y, w - 32, "Spaces", 24, P->ink, 1) + 2;
-    if (opt) y += sl(sh, 56, y, w - 32, "Choose a Space. The choice is shown on Home.", 14, P->muted, 0) + 4;
+    if (opt) y += sl(sh, 56, y, w - 32, "Choose a Space. Apps are shared across Spaces.", 14, P->muted, 0) + 4;
     for (uint32_t i = 0; i < SHELL_SPACES; i++) {
         int32_t bh = sb(sh, 64, y, w - 48 > 400 ? 400 : w - 48, 56, SHELL_SPACE_NAMES[i], SID_SPACE_BASE + i, 1, UI_LAYER_CONTENT);
         if (sh->space == i && sh->n) sh->w[sh->n - 1].active = 1;
         y += bh + 8;
     }
-    y += sl(sh, 56, y, w - 32, "Kept in memory only. Not saved. A Space does not isolate anything yet.", 14, P->muted, 0);
+    y += sl(sh, 56, y, w - 32, space_store_label(sh), 14, P->muted, 0);
     card_end(sh, c, y);
 }
 
@@ -1800,11 +1809,31 @@ int shell_back(struct shell *sh)
     return 1;
 }
 
+static void apply_space(struct shell *sh, uint32_t index, uint8_t store_state)
+{
+    sh->space = (uint8_t)index;
+    sh->space_store_state = store_state;
+    build(sh); sh->dirty = 1;
+}
+
+int shell_restore_space(struct shell *sh, uint32_t index)
+{
+    if (index >= SHELL_SPACES) return 0;
+    apply_space(sh, index, SPACE_SAVED);
+    return 1;
+}
+
 int shell_select_space(struct shell *sh, uint32_t index)
 {
     if (index >= SHELL_SPACES) return 0;
-    sh->space = (uint8_t)index;
-    build(sh); sh->dirty = 1;
+    uint8_t state = SPACE_UNSAVED;
+    if (sh->store && sh->store->set) {
+        /* A repeat selection retries a failed save. The registry skips writes
+         * if this is already the saved value. */
+        int rc = sh->store->set(SET_SPACE, index);
+        state = rc == SETTINGS_OK ? SPACE_SAVED : SPACE_SAVE_FAILED;
+    }
+    apply_space(sh, index, state);
     return 1;
 }
 

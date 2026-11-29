@@ -86,6 +86,9 @@ def main():
         check("a read-only disk restores nothing", restored() == "none")
         check("select Work: the session switches", pick_space("work"))
         check("the failure to save is reported, never claimed as saved", wait_for(lambda: bool(notsaved()), 20) and "Work" not in saved())
+        failures = len(notsaved())
+        check("reselecting Work retries the write even though Work is already active",
+              pick_space("work") and wait_for(lambda: len(notsaved()) == failures + 1, 20) and "Work" not in saved())
     elif sc == "nodisk":
         check("no disk: the shell says settings are session-only", "settings store=none" in boot_part())
         check("select Work: the session switches", pick_space("work"))
