@@ -47,6 +47,12 @@ esac
 if [ -z "$AURORA_PRODUCTION" ]; then
     CFLAGS="$CFLAGS -DAURORA_SELFTEST_HOOKS=1"
 fi
+if [ -n "$AURORA_MODEL_TEST_ROOT" ]; then
+    if [ -n "$AURORA_PRODUCTION" ] || [ "$AURORA_MODEL_TEST" != 1 ] || [ ! -f "$AURORA_MODEL_TEST_ROOT" ]; then
+        echo "AURORA_MODEL_TEST_ROOT requires a non-production model-test build and a generated public root header" >&2
+        exit 2
+    fi
+fi
 if [ -n "$AURORA_INPUT_TEST" ]; then
     CFLAGS="$CFLAGS -DAURORA_INPUT_TEST=$AURORA_INPUT_TEST"   # test kernel: runs the input demo for N seconds (tests/qemu/input-tests.sh)
 fi
@@ -140,7 +146,11 @@ echo "[build] Compiling kernel..."
 for c in kernel/kernel.c kernel/console.c kernel/mm/fdt.c kernel/mm/pmm.c kernel/mm/vmm.c kernel/mm/mmpolicy.c kernel/mm/ro.c kernel/lib.c kernel/proc/aspace.c kernel/proc/proc.c kernel/proc/sched.c kernel/proc/memsys.c kernel/proc/modelsys.c kernel/proc/ipc.c kernel/proc/fssys.c kernel/proc/elf.c kernel/proc/launch.c kernel/proc/apps.c kernel/proc/procsnap.c kernel/proc/procsnap_k.c kernel/proc/rosys.c kernel/settings.c kernel/settingstest.c kernel/loadtest.c kernel/modeltest.c kernel/infertest.c kernel/proctest.c kernel/drivers/virtio_blk.c kernel/drivers/fwcfg.c kernel/drivers/fwcfg_proto.c kernel/drivers/virtio_mmio.c kernel/drivers/virtio_input.c kernel/drivers/virtqueue.c kernel/drivers/virtio_snd.c kernel/input/input_core.c kernel/input/ui_focus.c kernel/ui/ui_scene.c kernel/ui/ui_demo.c kernel/ui/gfx_bench.c kernel/ui/index_model.c kernel/ui/shell.c kernel/ui/hold.c kernel/ui/shell_run.c kernel/ui/ui_proto.c kernel/ui/ui_sys.c kernel/ui/aura_cmd.c kernel/ui/passport.c kernel/ui/trail.c kernel/ui/timersvc.c kernel/proc/timersys.c kernel/proc/audiosys.c kernel/ui/ledger_store.c kernel/ui/ledger_kernel.c kernel/ui/review.c kernel/ui/broker_policy.c kernel/ui/aura_exec.c kernel/ui/broker_kernel.c kernel/input/input_demo.c kernel/gfx/gfx.c kernel/gfx/gfx_draw.c kernel/gfx/gfx_region.c kernel/gfx/gfx_shape.c kernel/gfx/gfx_text.c kernel/gfx/font_noto_mono.c kernel/blktest.c kernel/fs/afs.c kernel/fs/modelstore.c kernel/fs/model_signed_volume.c kernel/fs/modelvol.c kernel/crypto/sha256.c third_party/monocypher/src/monocypher.c third_party/monocypher/src/optional/monocypher-ed25519.c kernel/fstest.c kernel/fsproctest.c kernel/irq.c kernel/irqtest.c kernel/arch/aarch64/gicv2.c kernel/arch/aarch64/timer.c \
          kernel/mm/selftest.c kernel/arch/aarch64/exceptions.c; do
     o="$BUILD_DIR/$(basename "$c" .c).o"
-    $CC $CFLAGS -c "$c" -o "$o"
+    if [ "$c" = kernel/fs/modelvol.c ] && [ -n "$AURORA_MODEL_TEST_ROOT" ]; then
+        $CC $CFLAGS -DAURORA_MODEL_TRUST_TEST=1 -include "$AURORA_MODEL_TEST_ROOT" -c "$c" -o "$o"
+    else
+        $CC $CFLAGS -c "$c" -o "$o"
+    fi
     OBJS="$OBJS $o"
 done
 
