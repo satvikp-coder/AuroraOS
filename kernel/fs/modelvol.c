@@ -68,6 +68,12 @@ static int verify(void)
 
 void modelvol_check(void)
 {
+#ifdef AURORA_MODEL_TRUST_TEST
+#if !defined(AURORA_MODEL_TEST) || !defined(AURORA_SELFTEST_HOOKS)
+#error "a fixture trust root is valid only in a non-production model-test kernel"
+#endif
+    modelvol_set_trust(&fixture_trust, 1);
+#endif
     g_state = MODELVOL_ABSENT; g_error = MS_OK; g_objects = 0;
     if (!blkm_present()) return;
     int rc = verify();
