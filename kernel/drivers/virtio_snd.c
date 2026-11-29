@@ -23,7 +23,8 @@
 #include <vsnd.h>
 #include <audiosys.h>
 #include <proc.h>
-#include <capture_lifecycle.h>
+#include <capture_rx.h>
+#include <audiosys.h>
 #include <tts_synth.h>
 
 /* Fixed-point sine approximation (Q16.16 format) using Bhaskara I's formula.
@@ -90,6 +91,8 @@ static struct {
 
 static uint32_t capture_owner_principal;
 static struct cap_table capture_sessions;
+static struct capture_rx capture_transport; /* only the RX test image currently binds it */
+_Static_assert(sizeof(capture_transport.staged) == AUDIO_READ_BYTES, "SYS_AUDIO period size");
 
 /* Grant audio capabilities to a principal. Kernel code only.
  * Returns 0 on success, -1 if principal is invalid (kernel, none, reserved) or table full. */
@@ -182,6 +185,12 @@ int vsnd_capture_stop(struct cap_handle handle, struct cap_owner owner)
     struct cap_session *session = cap_table_session(&capture_sessions, handle);
     if (!session) return CAP_E_BOUNDS;
     return cap_stop(session, owner);
+}
+
+int vsnd_capture_read(struct cap_handle handle, struct cap_owner owner, uint64_t user_dst)
+{
+    if (!vsnd_check_audio_cap(owner.principal, AUDIO_CAP_RECORD)) return CAP_E_CAP;
+    return capture_rx_copyout(&capture_transport, owner, handle, user_dst, copy_to_user);
 }
 
 int vsnd_capture_release(struct cap_handle handle, struct cap_owner owner)
@@ -647,8 +656,7 @@ int vsnd_playback_selftest(void)
 #ifdef AURORA_SND_RX_TEST
 /* This fixed-format probe is callable only in the test image. It never exposes
  * sample bytes or a recording interface to applications. */
-#include <capture_rx.h>
-static struct capture_rx probe_rx;
+
 _Static_assert(RX_SLOTS * RX_SLOT_BYTES <= PAGE_SIZE, "RX periods fit in one DMA page");
 
 static int capture_submit(struct sq *q, uintptr_t slot, uint16_t head)
@@ -695,7 +703,7 @@ static int capture_probe(int (*present_indicator)(int listening))
     if (rc != CAP_OK) { pmm_free_page(page); return SND_EPROTO; }
     rc = vsnd_capture_prepare(handle, owner, RX_SLOTS);
     if (rc == CAP_OK)
-        rc = capture_rx_claim(&probe_rx, &capture_sessions, owner, handle, &q->vq, (uint8_t *)page, PAGE_SIZE);
+        rc = capture_rx_claim(&capture_transport, &capture_sessions, owner, handle, &q->vq, (uint8_t *)page, PAGE_SIZE);
     if (rc != CAP_OK) {
         (void)vsnd_capture_release(handle, owner);
         pmm_free_page(page);
@@ -736,8 +744,8 @@ static int capture_probe(int (*present_indicator)(int listening))
         int16_t samples[RX_PERIOD / 2u];
         uint64_t t0 = timer_count();
         for (;;) {
-            int result = capture_rx_stage(&probe_rx, owner, handle);
-            if (result == CAP_OK && probe_rx.staged_ready) break;
+            int result = capture_rx_stage(&capture_transport, owner, handle);
+            if (result == CAP_OK && capture_transport.staged_ready) break;
             if (result != CAP_OK || (rd(VIO_R_STATUS) & (VIO_ST_NEEDS_RESET | VIO_ST_FAILED))) {
                 rc = SND_EPROTO;
                 goto fail;
@@ -751,7 +759,7 @@ static int capture_probe(int (*present_indicator)(int listening))
                 goto fail;
             }
         }
-        if (capture_rx_take(&probe_rx, owner, handle, samples, RX_PERIOD / 2u, &id) != CAP_OK) {
+        if (capture_rx_take(&capture_transport, owner, handle, samples, RX_PERIOD / 2u, &id) != CAP_OK) {
             rc = SND_EPROTO;
             goto fail;
         }
@@ -778,7 +786,7 @@ static int capture_probe(int (*present_indicator)(int listening))
     uint64_t drain_start = timer_count();
     while (q->vq.outstanding) {
         if (rd(VIO_R_STATUS) & (VIO_ST_NEEDS_RESET | VIO_ST_FAILED) ||
-            capture_rx_discard(&probe_rx) != CAP_OK) { rc = SND_EPROTO; goto fail; }
+            capture_rx_discard(&capture_transport) != CAP_OK) { rc = SND_EPROTO; goto fail; }
         if (timer_count() - drain_start > ms_ticks(1000)) { rc = SND_ETIMEOUT; goto fail; }
     }
 
@@ -788,7 +796,7 @@ static int capture_probe(int (*present_indicator)(int listening))
     if (rc != SND_OK) goto fail;
     if (q->vq.outstanding || q->vq.broken ||
         vsnd_capture_release(handle, owner) != CAP_OK) { rc = SND_EPROTO; goto fail; }
-    probe_rx = (struct capture_rx){0};
+    capture_transport = (struct capture_rx){0};
     pmm_free_page(page);
     if (!present_indicator(0)) return SND_EPROTO;
     console_puts("sound capture revoked and drained periods="); console_dec(pending); console_puts("\n");
@@ -808,7 +816,7 @@ fail:
             cap_revoke(session);
             (void)vsnd_capture_release(handle, owner);
         }
-        probe_rx = (struct capture_rx){0};
+        capture_transport = (struct capture_rx){0};
     }
     return rc;
 }

@@ -174,7 +174,7 @@ cc $CFLAGS -DQ3F_SINGLE_POSITION -o "$OUT/qwen3_full_compact_test" "$ROOT/tests/
 "$OUT/qwen3_full_compact_test"
 cc $CFLAGS -o "$OUT/qwen3_full_test" "$ROOT/tests/kernel-host/qwen3_full_test.c" -lm
 "$OUT/qwen3_full_test"
-cc $CFLAGS -o "$OUT/audiosys_test" "$ROOT/tests/kernel-host/audiosys_test.c" "$ROOT/kernel/proc/audiosys.c"
+cc $CFLAGS -o "$OUT/audiosys_test" "$ROOT/tests/kernel-host/audiosys_test.c" "$ROOT/kernel/proc/audiosys.c" "$ROOT/kernel/drivers/virtqueue.c"
 "$OUT/audiosys_test"
 cc $CFLAGS -o "$OUT/speech_eval_test" "$ROOT/tests/kernel-host/speech_eval_test.c" "$ROOT/kernel/proc/audio_vad.c" "$ROOT/kernel/ui/aura_cmd.c" "$ROOT/kernel/ui/broker_policy.c"
 "$OUT/speech_eval_test"

@@ -92,6 +92,22 @@ static inline int capture_rx_take(struct capture_rx *rx, struct cap_owner owner,
     return CAP_OK;
 }
 
+/* Called on the serialized kernel path. Clear the period only after the full
+ * fixed-size copy succeeds; DMA addresses never enter the caller's mapping. */
+static inline int capture_rx_copyout(struct capture_rx *rx, struct cap_owner owner,
+                                     struct cap_handle handle, uint64_t dst,
+                                     int (*copy)(uint64_t, const void *, size_t))
+{
+    if (!copy) return CAP_E_ARG;
+    if (!rx || !rx->queue) return CAP_E_UNAVAILABLE;
+    int access = capture_rx_authorized(rx, owner, handle);
+    if (access != CAP_OK) return access;
+    if (!rx->staged_ready) return CAP_E_EMPTY;
+    if (copy(dst, rx->staged, sizeof(rx->staged)) != 0) return CAP_E_COPY;
+    capture_rx_clear_staged(rx);
+    return CAP_OK;
+}
+
 /* Driver-only cleanup for a revoked or retired handle. Consume at most one
  * returned descriptor. No PCM is read or copied. The binding remains owned by
  * the driver until STOP/RELEASE or a confirmed reset. */

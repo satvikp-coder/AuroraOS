@@ -23,7 +23,10 @@ static int64_t map_cap_err(int rc)
     case CAP_OK: return AE_OK;
     case CAP_E_OWNER:
     case CAP_E_CAP: return AE_EPERM;
-    case CAP_E_FULL: return AE_EAGAIN;
+    case CAP_E_FULL:
+    case CAP_E_EMPTY: return AE_EAGAIN;
+    case CAP_E_UNAVAILABLE: return AE_ENOSYS;
+    case CAP_E_COPY: return AE_EFAULT;
     default: return AE_EINVAL;
     }
 }
@@ -71,6 +74,13 @@ int64_t audio_syscall(struct proc *p, uint64_t op, uint64_t a1, uint64_t a2, uin
         int permission = audio_mic_consume(p);
         if (permission != AE_OK) return permission;
         return map_cap_err(vsnd_capture_start(h, owner));
+    }
+
+    case AUDIO_OP_CAP_READ: {
+        if (!principal_assignable(p->principal) || p->pid <= 0 || !p->gen) return AE_EPERM;
+        struct cap_handle h = { (size_t)a1, a2 };
+        int rc = vsnd_capture_read(h, owner, a3);
+        return rc == CAP_OK ? (int64_t)AUDIO_READ_BYTES : map_cap_err(rc);
     }
 
     case AUDIO_OP_CAP_STOP: {
