@@ -27,10 +27,9 @@ int main(void)
 
     int16_t samples[RX_PERIOD / 2] = {123};
     uint16_t head = 99;
-    int ready = 1;
-    CHECK(capture_rx_poll(&rx, owner, handle, samples, RX_PERIOD / 2, &head, &ready) == CAP_E_CAP);
+    CHECK(capture_rx_stage(&rx, owner, handle) == CAP_E_CAP);
     CHECK(cap_start(session, owner) == CAP_OK);
-    CHECK(capture_rx_poll(&rx, owner, handle, samples, RX_PERIOD / 2, &head, &ready) == CAP_OK && !ready);
+    CHECK(capture_rx_stage(&rx, owner, handle) == CAP_OK && !rx.staged_ready);
     CHECK(vq_submit(&queue, 2, RX_PERIOD + VSND_PSTATUS_SIZE) == VQ_OK);
     uint8_t *period = page + RX_SLOT_BYTES + RX_DATA_OFF;
     period[0] = 0x34;
@@ -39,35 +38,46 @@ int main(void)
     used[2] = 2;
     used[4] = RX_PERIOD + VSND_PSTATUS_SIZE;
     used[1] = 1;
-    CHECK(capture_rx_poll(&rx, other, handle, samples, RX_PERIOD / 2, &head, &ready) == CAP_E_OWNER);
-    CHECK(capture_rx_poll(&rx, other, second, samples, RX_PERIOD / 2, &head, &ready) == CAP_E_OWNER);
-    CHECK(capture_rx_poll(&rx, owner, handle, samples, 1, &head, &ready) == CAP_E_ARG);
+    CHECK(capture_rx_stage(&rx, other, handle) == CAP_E_OWNER);
+    CHECK(capture_rx_stage(&rx, other, second) == CAP_E_OWNER);
     CHECK(queue.outstanding == 1 && head == 99 && samples[0] == 123);
-    CHECK(capture_rx_poll(&rx, owner, handle, samples, RX_PERIOD / 2, &head, &ready) == CAP_OK);
-    CHECK(ready && head == 2 && samples[0] == 0x1234 && queue.outstanding == 0);
+    CHECK(capture_rx_stage(&rx, owner, handle) == CAP_OK && rx.staged_ready);
+    period[0] = 0x55; /* DMA changes after staging cannot alter the saved period. */
+    CHECK(capture_rx_take(&rx, other, handle, samples, RX_PERIOD / 2, &head) == CAP_E_OWNER);
+    CHECK(capture_rx_take(&rx, owner, handle, samples, 1, &head) == CAP_E_ARG);
+    CHECK(head == 99 && samples[0] == 123 && rx.staged_ready);
     CHECK(vq_submit(&queue, 2, RX_PERIOD + VSND_PSTATUS_SIZE) == VQ_OK);
     used[6] = 2;
     used[8] = RX_PERIOD + VSND_PSTATUS_SIZE;
     used[1] = 2;
+    CHECK(capture_rx_stage(&rx, owner, handle) == CAP_OK && queue.outstanding == 1 &&
+          session->bytes_captured == RX_PERIOD);
+    CHECK(capture_rx_take(&rx, owner, handle, samples, RX_PERIOD / 2, &head) == CAP_OK);
+    CHECK(!rx.staged_ready && rx.staged[0] == 0 && head == 2 && samples[0] == 0x1234);
+    CHECK(capture_rx_take(&rx, owner, handle, samples, RX_PERIOD / 2, &head) == CAP_E_STATE);
+    CHECK(capture_rx_stage(&rx, owner, handle) == CAP_OK && rx.staged_ready);
+    CHECK(vq_submit(&queue, 2, RX_PERIOD + VSND_PSTATUS_SIZE) == VQ_OK);
     CHECK(capture_rx_discard(&rx) == CAP_E_STATE && queue.outstanding == 1);
     CHECK(cap_revoke(session) == CAP_OK);
     samples[0] = 456;
-    CHECK(capture_rx_poll(&rx, owner, handle, samples, RX_PERIOD / 2, &head, &ready) == CAP_E_CAP);
-    CHECK(!ready && samples[0] == 456 && queue.outstanding == 1);
+    CHECK(capture_rx_take(&rx, owner, handle, samples, RX_PERIOD / 2, &head) == CAP_E_CAP);
     CHECK(cap_release(session, owner) == CAP_OK);
     struct cap_handle reopened;
     CHECK(cap_table_open(&sessions, owner, AUDIO_CAP_RECORD, 0, &reopened) == CAP_OK);
     CHECK(reopened.serial != handle.serial && reopened.slot == handle.slot);
-    CHECK(capture_rx_poll(&rx, owner, reopened, samples, RX_PERIOD / 2, &head, &ready) == CAP_E_OWNER);
-    CHECK(capture_rx_poll(&rx, owner, handle, samples, RX_PERIOD / 2, &head, &ready) == CAP_E_OWNER);
+    CHECK(capture_rx_take(&rx, owner, reopened, samples, RX_PERIOD / 2, &head) == CAP_E_OWNER);
+    CHECK(capture_rx_take(&rx, owner, handle, samples, RX_PERIOD / 2, &head) == CAP_E_OWNER);
     CHECK(samples[0] == 456 && queue.outstanding == 1);
-    CHECK(capture_rx_discard(&rx) == CAP_OK && !queue.outstanding && !queue.broken);
-    CHECK(samples[0] == 456 && queue.last_used == 2);
-    CHECK(vq_submit(&queue, 2, RX_PERIOD + VSND_PSTATUS_SIZE) == VQ_OK);
     CHECK(capture_rx_discard(&rx) == CAP_OK && queue.outstanding == 1);
+    CHECK(!rx.staged_ready && rx.staged[0] == 0);
     used[10] = 2;
-    used[12] = RX_PERIOD; /* malformed completion lacks the full status trailer */
+    used[12] = RX_PERIOD + VSND_PSTATUS_SIZE;
     used[1] = 3;
+    CHECK(capture_rx_discard(&rx) == CAP_OK && !queue.outstanding && !queue.broken);
+    CHECK(vq_submit(&queue, 2, RX_PERIOD + VSND_PSTATUS_SIZE) == VQ_OK);
+    used[14] = 2;
+    used[16] = RX_PERIOD; /* short completion */
+    used[1] = 4;
     CHECK(capture_rx_discard(&rx) == CAP_E_STATE && queue.broken);
     CHECK(capture_rx_discard(&rx) == CAP_E_STATE && samples[0] == 456);
     puts("capture_rx_test: passed");

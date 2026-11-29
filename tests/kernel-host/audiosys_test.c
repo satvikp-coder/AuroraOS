@@ -2,6 +2,12 @@
 #include <proc.h>
 #include <vsnd.h>
 #include <stdio.h>
+#include <string.h>
+#include <capture_rx.h>
+
+static struct capture_rx read_rx;
+static uint8_t received[AUDIO_READ_BYTES + 1];
+static int read_granted;
 
 static int open_calls, prepare_calls, write_ok, copy_ok, release_calls;
 static int open_result, record_right, approval, requests, starts;
@@ -12,6 +18,10 @@ int audio_mic_consume(struct proc *p) { (void)p; int rc = approval; approval = A
 int user_writable(uint64_t va, size_t n) { return va == 8 && n == sizeof(struct cap_handle) && write_ok; }
 int copy_to_user(uint64_t va, const void *src, size_t n)
 {
+    if (va == 16 && n == AUDIO_READ_BYTES && copy_ok) {
+        memcpy(received, src, n);
+        return AE_OK;
+    }
     (void)src;
     return user_writable(va, n) && copy_ok ? AE_OK : AE_EFAULT;
 }
@@ -33,6 +43,11 @@ int vsnd_capture_prepare(struct cap_handle h, struct cap_owner owner, uint32_t c
 }
 int vsnd_capture_start(struct cap_handle h, struct cap_owner owner) { (void)h; (void)owner; starts++; return CAP_OK; }
 int vsnd_capture_stop(struct cap_handle h, struct cap_owner owner) { (void)h; (void)owner; return CAP_E_STATE; }
+int vsnd_capture_read(struct cap_handle h, struct cap_owner owner, uint64_t dst)
+{
+    if (!read_granted) return CAP_E_CAP;
+    return capture_rx_copyout(&read_rx, owner, h, dst, copy_to_user);
+}
 int vsnd_capture_release(struct cap_handle h, struct cap_owner owner)
 {
     (void)h; (void)owner;
@@ -71,6 +86,55 @@ int main(void)
     approval = AE_OK;
     CHECK(audio_syscall(&p, AUDIO_OP_CAP_START, 0, 1, 0) == AE_OK && starts == 1);
     CHECK(audio_syscall(&p, AUDIO_OP_CAP_START, 0, 1, 0) == AE_EPERM && starts == 1);
-    puts("audio_syscall: 16 passed, 0 failed");
+    /* Exercise the real queue -> staged period -> syscall copy boundary. */
+    p.pid = 5;
+    struct cap_owner owner = {p.principal, p.gen};
+    struct cap_handle h;
+    struct cap_table sessions = {0};
+    struct vq queue;
+    uint16_t avail[10] = {0};
+    _Alignas(uint32_t) uint16_t used[34] = {0};
+    uint8_t dma[RX_SLOT_BYTES * RX_SLOTS] = {0};
+    CHECK(audio_syscall(&p, AUDIO_OP_CAP_READ, 0, 1, 16) == AE_EPERM);
+    read_granted = 1;
+    CHECK(audio_syscall(&p, AUDIO_OP_CAP_READ, 0, 1, 16) == AE_ENOSYS);
+    CHECK(vq_init(&queue, 8, avail, used, NULL) == VQ_OK);
+    CHECK(cap_table_open(&sessions, owner, AUDIO_CAP_RECORD, 0, &h) == CAP_OK);
+    struct cap_session *session = cap_table_session(&sessions, h);
+    CHECK(cap_prepare(session, owner, RX_SLOTS) == CAP_OK);
+    CHECK(capture_rx_claim(&read_rx, &sessions, owner, h, &queue, dma, sizeof(dma)) == CAP_OK);
+    CHECK(cap_start(session, owner) == CAP_OK);
+    CHECK(audio_syscall(&p, AUDIO_OP_CAP_READ, h.slot, h.serial, 16) == AE_EAGAIN);
+    uint8_t *period = dma + RX_DATA_OFF;
+    for (unsigned i = 0; i < RX_PERIOD; i++) period[i] = (uint8_t)i;
+    vsnd_put_le32(period + RX_PERIOD, VIRTIO_SND_S_OK);
+    CHECK(vq_submit(&queue, 0, RX_PERIOD + VSND_PSTATUS_SIZE) == VQ_OK);
+    used[4] = RX_PERIOD + VSND_PSTATUS_SIZE;
+    used[1] = 1;
+    CHECK(capture_rx_stage(&read_rx, owner, h) == CAP_OK);
+    p.gen++;
+    CHECK(audio_syscall(&p, AUDIO_OP_CAP_READ, h.slot, h.serial, 16) == AE_EPERM);
+    p.gen--;
+    CHECK(audio_syscall(&p, AUDIO_OP_CAP_READ, h.slot, h.serial + 1, 16) == AE_EPERM);
+    CHECK(audio_syscall(&p, AUDIO_OP_CAP_READ, h.slot, h.serial, UINT64_MAX) == AE_EFAULT);
+    copy_ok = 0;
+    CHECK(audio_syscall(&p, AUDIO_OP_CAP_READ, h.slot, h.serial, 16) == AE_EFAULT);
+    CHECK(read_rx.staged_ready && !received[1]);
+    copy_ok = 1;
+    received[AUDIO_READ_BYTES] = 0x77;
+    CHECK(audio_syscall(&p, AUDIO_OP_CAP_READ, h.slot, h.serial, 16) == AUDIO_READ_BYTES);
+    CHECK(!memcmp(received, period, RX_PERIOD) && received[AUDIO_READ_BYTES] == 0x77);
+    CHECK(!read_rx.staged_ready && session->bytes_captured == RX_PERIOD);
+    CHECK(audio_syscall(&p, AUDIO_OP_CAP_READ, h.slot, h.serial, 16) == AE_EAGAIN);
+    CHECK(vq_submit(&queue, 0, RX_PERIOD + VSND_PSTATUS_SIZE) == VQ_OK);
+    used[8] = RX_PERIOD + VSND_PSTATUS_SIZE;
+    used[1] = 2;
+    CHECK(capture_rx_stage(&read_rx, owner, h) == CAP_OK);
+    CHECK(cap_revoke(session) == CAP_OK);
+    received[0] = 0xaa;
+    CHECK(audio_syscall(&p, AUDIO_OP_CAP_READ, h.slot, h.serial, 16) == AE_EPERM);
+    CHECK(received[0] == 0xaa && read_rx.staged_ready);
+    CHECK(capture_rx_discard(&read_rx) == CAP_OK && !read_rx.staged_ready);
+    puts("audio_syscall: passed");
     return 0;
 }

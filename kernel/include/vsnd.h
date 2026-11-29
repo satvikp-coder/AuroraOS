@@ -47,12 +47,15 @@ int vsnd_capture_open(struct cap_owner owner, uint32_t stream_id, struct cap_han
 int vsnd_capture_prepare(struct cap_handle handle, struct cap_owner owner, uint32_t buffer_count);
 int vsnd_capture_start(struct cap_handle handle, struct cap_owner owner);
 int vsnd_capture_stop(struct cap_handle handle, struct cap_owner owner);
+int vsnd_capture_read(struct cap_handle handle, struct cap_owner owner, uint64_t user_dst);
 int vsnd_capture_release(struct cap_handle handle, struct cap_owner owner);
 
 #ifdef AURORA_SND_PLAY_TEST
 int vsnd_playback_selftest(void);
 #endif
 #ifdef AURORA_SND_RX_TEST
-int vsnd_capture_selftest(void);
+struct proc;
+typedef int (*vsnd_test_indicator)(int listening, struct cap_owner owner, uint32_t pid);
+int vsnd_capture_selftest(vsnd_test_indicator present_indicator, struct proc *test_client);
 #endif
 #endif

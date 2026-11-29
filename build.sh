@@ -126,6 +126,7 @@ if [ -n "$AURORA_GFX_TEXT" ]; then
 fi
 if [ "$AURORA_SND_PLAY_TEST" = 1 ]; then CFLAGS="$CFLAGS -DAURORA_SND_PLAY_TEST"; fi
 if [ "$AURORA_SND_RX_TEST" = 1 ]; then CFLAGS="$CFLAGS -DAURORA_SND_RX_TEST"; fi
+if [ "$AURORA_SND_RX_APP_TEST" = 1 ]; then CFLAGS="$CFLAGS -DAURORA_SND_RX_TEST -DAURORA_SND_RX_APP_TEST"; fi
 if [ -n "$AURORA_SND_FAULT" ]; then
     CFLAGS="$CFLAGS -DAURORA_SND_FAULT=$AURORA_SND_FAULT"   # test kernel: the sound driver SIMULATES a hostile device answer (tests/qemu/sound-tests.sh)
 fi

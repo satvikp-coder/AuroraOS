@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #define SYS_AUDIO 43
+#define AUDIO_READ_BYTES 640u /* 20 ms, S16LE mono at 16 kHz */
 
 enum {
     AUDIO_OP_PRESENT     = 0,  /* returns vsnd_present() (0 or 1) */
@@ -16,7 +17,8 @@ enum {
     AUDIO_OP_CAP_STOP    = 4,  /* x1 = handle.slot, x2 = handle.serial */
     AUDIO_OP_CAP_RELEASE = 5,  /* x1 = handle.slot, x2 = handle.serial */
     AUDIO_OP_PLAY_TTS    = 6,  /* x1 = stream_id, x2 = user const char *text, x3 = len (1..6) */
-    AUDIO_OP_MIC_REQUEST = 7   /* request compositor review before a logical CAP_START */
+    AUDIO_OP_MIC_REQUEST = 7,  /* request compositor review before a logical CAP_START */
+    AUDIO_OP_CAP_READ    = 8   /* x1 slot, x2 serial, x3 writable AUDIO_READ_BYTES; returns bytes or AE_* */
 };
 
 struct proc;

@@ -65,10 +65,14 @@ qemu-system-aarch64 -machine virt,highmem=off -cpu cortex-a53 -smp 1 -m 256M \
     -kernel "$out/kernel/kernel.bin" -nodefaults -display none -monitor none -nic none \
     -serial "file:$out/serial.log" -global virtio-mmio.force-legacy=false \
     -audiodev "pa,id=fixture,server=$PULSE_SERVER,in.name=aurora_fixture,out.name=aurora_silence,in.mixing-engine=off,in.fixed-settings=off,in.latency=20000" \
-    -device virtio-sound-device,audiodev=fixture,streams=2 >"$out/qemu.log" 2>&1 &
+    -device ramfb -device virtio-sound-device,audiodev=fixture,streams=2 >"$out/qemu.log" 2>&1 &
 qemu_pid=$!
 for i in $(seq 1 240); do
-    if grep -Eq 'sound capture revoked and drained periods=[1-9][0-9]*' "$out/serial.log" &&
+    if awk '/sound capture indicator presented/{shown=1}
+            /sound capture input started/{if (shown) started=1}
+            /sound capture indicator cleared/{if (started) cleared=1}
+            END {exit !cleared}' "$out/serial.log" &&
+        grep -Eq 'sound capture revoked and drained periods=[1-9][0-9]*' "$out/serial.log" &&
         grep -q 'sound capture self-test passed' "$out/serial.log" &&
         grep -q 'Boot complete' "$out/serial.log"; then
         echo "PASS: AuroraOS RX transferred both exact synthetic PCM values"

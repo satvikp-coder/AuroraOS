@@ -32,7 +32,10 @@ enum cap_err {
     CAP_E_OWNER = -3,
     CAP_E_CAP = -4,
     CAP_E_FULL = -5,
-    CAP_E_BOUNDS = -6
+    CAP_E_BOUNDS = -6,
+    CAP_E_UNAVAILABLE = -7,
+    CAP_E_EMPTY = -8,
+    CAP_E_COPY = -9
 };
 
 struct cap_owner {
