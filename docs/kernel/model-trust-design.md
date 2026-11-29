@@ -1,6 +1,14 @@
-# Model volume trust and signing: design (not implemented)
+# Model volume trust and signing
 
-The kernel checks v1 model volume integrity during boot. The signature-envelope parser and trust policy are available for development and host tests. Boot-time publisher authentication and production trust roots are still pending.
+At boot the kernel checks v1 model volume integrity with SHA-256. For v2,
+it validates geometry, verifies the Ed25519 trailer with Monocypher against
+the configured trust table, then verifies the object digests. Invalid
+signatures and unknown keys cause rejection. A require-signed policy can
+also reject v1. The default trust table has no production keys.
+
+The design below documents the threat model and the original proposal.
+The current boot verdict is volume state. A public signing program,
+production key custody, and a release installation policy remain open.
 
 ## 1. Threat model
 Assets: the weights and tokenizer a native inference runtime would read; the decisions made from its output.
