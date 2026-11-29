@@ -58,13 +58,14 @@ has "$L" "\[fs\] mount: AuroraFS v1 mounted read-only-safe, 6 files" && ok "pers
 has "$L" "ledger: trail state=ok records=[1-9]" && ok "persist: the Trail written by the first boot was read back and is valid" || bad "persist: the Trail did not persist"
 cmp -s -n 1280 "$FRESH" "$OUT/fresh.img" && ok "persist: the installer-owned applications are still unchanged after a second boot" || bad "persist: an application inode changed"
 
-# 2. damaged or foreign disks: refuse to mount, say so, boot anyway, never write
+# 2. damaged or foreign disks: refuse to mount, enter recovery lock, never write
 damage() {       # $1 name, $2 description, $3 expected serial pattern, shell command that damages $OUT/$1.img in $4
     variant "$1"; sh -c "$4" || { bad "$1: could not prepare the damaged image"; return; }
     B=$(sum "$OUT/$1.img"); boot "$1" "$OUT/$1.img"
     has "$L" "$3" && ok "$1: $2 is reported honestly" || bad "$1: expected the message /$3/"
     has "$L" "AuroraFS v1 mounted" && bad "$1: a damaged disk was mounted" || ok "$1: the damaged disk was not mounted"
-    has "$L" "shell: settings store=none" && ok "$1: the shell started without a store and said so (settings last for this session only)" || bad "$1: the shell did not report the missing store"
+    has "$L" "shell: settings store=none" && ok "$1: the shell reports the missing Settings store" || bad "$1: the shell did not report the missing store"
+    has "$L" "shell: PIN storage unreadable; locked" && ok "$1: unreadable credential storage is recovery-locked" || bad "$1: the shell did not report the recovery lock"
     [ "$B" = "$(sum "$OUT/$1.img")" ] && ok "$1: the disk is byte-for-byte unchanged (nothing was formatted or repaired behind the user's back)" || bad "$1: the kernel modified a disk it could not mount"
 }
 damage sbcorrupt  "a corrupt superblock (checksum mismatch)"  "filesystem is CORRUPT: refusing to mount" "printf '\\377' | dd of=$OUT/sbcorrupt.img bs=1 seek=16 count=1 conv=notrunc 2>/dev/null"
@@ -84,6 +85,7 @@ L="$OUT/nodisk.log"; start_boot "" "$L" nodisk
 if wait_ready "$L"; then ok "nodisk: the kernel reached the shell with no disk attached"; else bad "nodisk: the shell was never reached"; fi
 stop_qemu
 has "$L" "\[blk\] no block device attached" && ok "nodisk: the missing disk is reported" || bad "nodisk: the missing disk was not reported"
+has "$L" "shell: PIN storage unreadable; locked" && bad "nodisk: diskless boot incorrectly entered recovery lock" || ok "nodisk: diskless boot does not trigger recovery lock"
 has "$L" "KERNEL PANIC" && bad "nodisk: panic" || ok "nodisk: no panic"
 
 # 5. unexpected power loss: SIGKILL at a few points during boot, then a normal boot of the SAME disk
