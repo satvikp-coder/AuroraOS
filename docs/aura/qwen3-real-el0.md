@@ -47,3 +47,29 @@ The independent BF16 reference returned token 14582 with logit 12.2307625.
 Host and EL0 agreement establishes cross-platform consistency for this
 quantized model. The first token differs from the original BF16 checkpoint,
 so the current conversion needs an accuracy investigation before acceptance.
+
+## Two-position decoding and ASCII prefill
+
+The two-position profile keeps position zero keys and values in four 56 KiB
+EL0 allocations. Its arena is 80,856 bytes. With the V3 mixed-precision model,
+the QEMU probe generated IDs 14582 and 25 and decoded their published pieces
+as Question:. The converted host and source BF16 reference picked the same
+IDs for this input. Boot and both model steps took 204 seconds. The guest
+recorded 69,600 and 82,949 scheduler ticks for the two steps.
+
+The prompt fixture accepts up to 64 printable ASCII bytes, excluding the
+added-token delimiter. This profile requires the prompt to encode to two
+IDs. Obtain the expected IDs with the published tokenizer.
+
+```sh
+sh tests/qemu/qwen3-real-el0-tests.sh --prompt 'Open Notes' 5002 18068 \
+  mixed.aurq3 tokenizer.json
+```
+
+The native fixture encoded Open Notes to those IDs, ran both real-weight
+prefill positions, and selected token 25 (a colon). It matched the converted
+host result with selected-logit difference 3.77e-06. Boot and prefill took
+160 seconds, and the native harness passed seven checks.
+
+Unicode pretokenization, added tokens, chat templates, longer native context
+and Aura inference integration remain outside this profile.

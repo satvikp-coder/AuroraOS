@@ -1,9 +1,30 @@
 #!/bin/sh
 # Opt-in native test. Supply an existing converted Qwen3-0.6B model.
 set -eu
+usage()
+{
+    echo "usage: $0 [--two-position | --prompt TEXT EXPECTED_ID EXPECTED_ID] MODEL [tokenizer.json]" >&2
+    exit 2
+}
 profile=Q3F_SINGLE_POSITION
-if [ "${1-}" = --two-position ]; then profile=Q3F_TWO_POSITION; shift; fi
-[ "$#" -ge 1 ] && [ "$#" -le 2 ] || { echo "usage: $0 [--two-position] local-model.aurq3 [tokenizer.json]" >&2; exit 2; }
+prompt=
+case "${1-}" in
+    --two-position) profile=Q3F_TWO_POSITION; shift ;;
+    --prompt)
+        [ "$#" -eq 6 ] && [ -n "$2" ] || usage
+        profile=Q3F_TWO_POSITION
+        prompt=$2
+        id0=$3
+        id1=$4
+        for id in "$id0" "$id1"; do
+            case "$id" in ''|*[!0-9]*) usage ;; esac
+        done
+        shift 4
+        ;;
+esac
+[ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage
+verify_profile=$profile
+if [ -n "$prompt" ]; then verify_profile=prefill; fi
 model=$(realpath "$1")
 [ -f "$model" ] || exit 2
 root=$(CDPATH='' cd "$(dirname "$0")/../.." && pwd)
@@ -20,6 +41,11 @@ set --
 if [ -n "$tokenizer" ]; then
     python3 tools/model/export_qwen3_pieces.py "$tokenizer" "$work/pieces.qtp"
     set -- -DQ3F_CHECK_PIECES
+    if [ -n "$prompt" ]; then
+        python3 tools/model/export_qwen3_merges.py "$tokenizer" "$work/merges.qtm"
+        printf '%s' "$prompt" >"$work/prompt.txt"
+        set -- "$@" -DQ3F_CHECK_PROMPT
+    fi
 fi
 aarch64-linux-gnu-gcc -O2 "$@" -D"$profile" -ffreestanding -fno-builtin -fno-math-errno \
     -nostdlib -static -no-pie -Wall -Wextra -Werror -Wl,-T,tests/programs/user.ld \
@@ -29,13 +55,20 @@ cc -O2 -I tests/tools/shim -I kernel/include -o "$work/mkafs" tests/tools/mkafs.
 cc -O2 -I kernel/include -o "$work/mkmodel" tests/tools/mkmodel.c kernel/fs/modelstore.c kernel/crypto/sha256.c
 cc -O2 -I kernel/include -o "$work/host" tests/kernel-host/qwen3_full_test.c -lm
 
-"$work/host" "$model" 151643 >"$work/host.log"
-expected=$(sed -n 's/^qwen3_full: prefill 1 tokens .* first generated token=\([0-9][0-9]*\)$/\1/p' "$work/host.log")
+if [ -n "$prompt" ]; then
+    "$work/host" "$model" "$id0" "$id1" >"$work/host.log"
+else
+    "$work/host" "$model" 151643 >"$work/host.log"
+fi
+expected=$(sed -n 's/^qwen3_full: prefill [12] tokens .* first generated token=\([0-9][0-9]*\)$/\1/p' "$work/host.log")
 [ -n "$expected" ] || { cat "$work/host.log"; exit 1; }
 
 "$work/mkafs" "$work/system.img" 2048 installer 0x7 inferclient.elf "$work/inferclient.elf"
 set -- "qwen3:1=$model"
 if [ -n "$tokenizer" ]; then set -- "$@" "qwen3-pieces=$work/pieces.qtp"; fi
+if [ -n "$prompt" ]; then
+    set -- "$@" "qwen3-merges=$work/merges.qtm" "prompt=$work/prompt.txt"
+fi
 "$work/mkmodel" "$work/model.img" "$@"
 long_test=0
 budget=360
@@ -68,7 +101,7 @@ tail -25 "$log"
 grep -q 'Boot complete' "$log"
 grep -q 'qwen-real: verified 28-layer model index' "$log"
 grep -Eq "qwen-real: next token $expected[[:space:]]*$" "$log"
-python3 - "$work/host.log" "$log" "$profile" <<'PY_LOGIT'
+python3 - "$work/host.log" "$log" "$verify_profile" <<'PY_LOGIT'
 import math
 from pathlib import Path
 import re
@@ -95,7 +128,7 @@ if sys.argv[3] == "Q3F_TWO_POSITION":
     print(f"Second position matched: token {guest_token[1]}, selected logit {second_logit:.8g}")
 PY_LOGIT
 if [ -n "$tokenizer" ]; then
-    python3 - "$work/pieces.qtp" "$log" "$expected" "$profile" "$work/host.log" <<'PY_PIECE'
+    python3 - "$work/pieces.qtp" "$log" "$expected" "$verify_profile" "$work/host.log" <<'PY_PIECE'
 from pathlib import Path
 import re
 import struct
@@ -130,6 +163,12 @@ if seen != expected:
     raise SystemExit(f"EL0 tokenizer piece mismatch: {seen!r} vs {expected!r}")
 print(f"EL0 decoded published tokenizer pieces for {tokens}: {b''.join(pieces)!r}")
 PY_PIECE
+fi
+if [ -n "$prompt" ]; then
+    actual=$(sed -n 's/^.*qwen-real: prompt token \([0-9][0-9]*\)[[:space:]]*$/\1/p' "$log")
+    expected_ids=$(printf '%s\n%s' "$id0" "$id1")
+    [ "$actual" = "$expected_ids" ] || { echo "EL0 prompt token sequence differs from reference"; exit 1; }
+    printf 'EL0 prompt token IDs matched trusted input: %s %s\n' "$id0" "$id1"
 fi
 grep -Eq 'object 0 as PRINCIPAL_INFER: terminated with exit 0: PASS' "$log"
 grep -Eq 'no leaks: every page is back and no process remains: PASS' "$log"
