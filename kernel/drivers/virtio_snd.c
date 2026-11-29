@@ -776,7 +776,7 @@ static int capture_probe(vsnd_test_indicator present_indicator, struct proc *cli
                 }
                 (void)sched_run_slice(2);
             } while (capture_transport.staged_ready && client->state == PROC_READY);
-            if (client->state == PROC_TERMINATED && !client->exit_code && !capture_transport.staged_ready)
+            if (client->state == PROC_TERMINATED && !client->exit_code)
                 break;
             if (client->state != PROC_READY || capture_transport.staged_ready) { rc = SND_EPROTO; goto fail; }
         } else {
