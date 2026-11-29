@@ -95,7 +95,7 @@ if sys.argv[3] == "Q3F_TWO_POSITION":
     print(f"Second position matched: token {guest_token[1]}, selected logit {second_logit:.8g}")
 PY_LOGIT
 if [ -n "$tokenizer" ]; then
-    python3 - "$work/pieces.qtp" "$log" "$expected" <<'PY_PIECE'
+    python3 - "$work/pieces.qtp" "$log" "$expected" "$profile" "$work/host.log" <<'PY_PIECE'
 from pathlib import Path
 import re
 import struct
@@ -103,20 +103,32 @@ import sys
 
 table = Path(sys.argv[1]).read_bytes()
 log = Path(sys.argv[2]).read_text()
-token = int(sys.argv[3])
+tokens = [int(sys.argv[3])]
+if sys.argv[4] == "Q3F_TWO_POSITION":
+    host = Path(sys.argv[5]).read_text()
+    tokens.append(int(re.search(r"second token=(\d+)", host).group(1)))
 count, = struct.unpack_from("<I", table, 8)
-if not 0 <= token < count:
-    raise SystemExit("next token has no published tokenizer piece")
-start, end = struct.unpack_from("<II", table, 12 + 4 * token)
 pool = 12 + 4 * (count + 1)
-piece = table[pool + (start & 0x7FFFFFFF):pool + (end & 0x7FFFFFFF)]
-checksum = 2166136261
-for byte in piece:
-    checksum = ((checksum ^ byte) * 16777619) & 0xFFFFFFFF
-for name, expected in (("bytes", len(piece)), ("special", start >> 31), ("hash", checksum)):
-    if re.search(rf"qwen-real: piece {name} {expected}$", log, re.MULTILINE) is None:
-        raise SystemExit(f"EL0 tokenizer piece {name} mismatch")
-print(f"EL0 decoded published tokenizer piece for token {token}: {piece!r}")
+seen = re.findall(
+    r"qwen-real: piece token (\d+)\n.*?qwen-real: piece bytes (\d+)\n"
+    r".*?qwen-real: piece special (\d+)\n.*?qwen-real: piece hash (\d+)",
+    log,
+)
+expected = []
+pieces = []
+for token in tokens:
+    if not 0 <= token < count:
+        raise SystemExit("generated token has no published tokenizer piece")
+    start, end = struct.unpack_from("<II", table, 12 + 4 * token)
+    piece = table[pool + (start & 0x7FFFFFFF):pool + (end & 0x7FFFFFFF)]
+    checksum = 2166136261
+    for byte in piece:
+        checksum = ((checksum ^ byte) * 16777619) & 0xFFFFFFFF
+    expected.append(tuple(str(value) for value in (token, len(piece), start >> 31, checksum)))
+    pieces.append(piece)
+if seen != expected:
+    raise SystemExit(f"EL0 tokenizer piece mismatch: {seen!r} vs {expected!r}")
+print(f"EL0 decoded published tokenizer pieces for {tokens}: {b''.join(pieces)!r}")
 PY_PIECE
 fi
 grep -Eq 'object 0 as PRINCIPAL_INFER: terminated with exit 0: PASS' "$log"

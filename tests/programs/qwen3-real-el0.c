@@ -3,6 +3,7 @@
 #include <qwen3_full.h>
 #include <qwen3_pieces.h>
 
+#define SYS_TICKS 5
 #define SYS_MEM 10
 #define SYS_MODEL 11
 #define MEM_GROW 1
@@ -32,6 +33,7 @@ static int verify_piece(uint32_t token, uint8_t *piece, size_t capacity)
     if (count < 0) return count;
     uint32_t hash = UINT32_C(2166136261);
     for (int i = 0; i < count; ++i) hash = (hash ^ piece[i]) * UINT32_C(16777619);
+    sayn("qwen-real: piece token ", token);
     sayn("qwen-real: piece bytes ", (uint64_t)count);
     sayn("qwen-real: piece special ", (uint64_t)special);
     sayn("qwen-real: piece hash ", hash);
@@ -71,7 +73,9 @@ void __attribute__((section(".text._start"))) _start(u64 mode)
 #endif
     if (result == Q3M_OK) {
         say("qwen-real: verified 28-layer model index");
+        u64 start = (u64)sc(SYS_TICKS, 0, 0, 0, 0, 0);
         result = q3f_forward_token(arena, model_read, &object, 151643, 0, &next);
+        sayn("qwen-real: first elapsed ticks ", (u64)sc(SYS_TICKS, 0, 0, 0, 0, 0) - start);
     }
 #ifdef Q3F_CHECK_PIECES
     if (result == Q3M_OK)
@@ -81,7 +85,13 @@ void __attribute__((section(".text._start"))) _start(u64 mode)
 #ifdef Q3F_TWO_POSITION
     uint32_t second = 0;
     if (result == Q3M_OK) {
+        u64 start = (u64)sc(SYS_TICKS, 0, 0, 0, 0, 0);
         result = q3f_forward_token(arena, model_read, &object, next, 1, &second);
+        sayn("qwen-real: second elapsed ticks ", (u64)sc(SYS_TICKS, 0, 0, 0, 0, 0) - start);
+#ifdef Q3F_CHECK_PIECES
+        if (result == Q3M_OK)
+            result = verify_piece(second, arena->read_buf, sizeof(arena->read_buf));
+#endif
         if (result == Q3M_OK) {
             union { float value; uint32_t bits; } score = { .value = arena->last_logit };
             sayn("qwen-real: second token ", second);
