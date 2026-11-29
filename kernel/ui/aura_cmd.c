@@ -49,6 +49,12 @@ static int tokenize(const char *text, size_t len, struct toks *tk)
         if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
         int sep = c == ' ', conj = c == ';' || c == '&';
         int drop = c == '.' || c == ',' || c == '!' || c == '?' || c == ':' || c == '\'' || c == '"' || c == '(' || c == ')';
+        /* Keep numeric separators so an integer grammar can reject them.
+         * Dropping the dot in 2.5 would silently turn that value into 25. */
+        if (drop && i + 1 < len && text[i + 1] >= '0' && text[i + 1] <= '9' &&
+            (c == '.' || c == ',' || c == ':' ||
+             (cur && tk->t[tk->n][cur - 1] >= '0' && tk->t[tk->n][cur - 1] <= '9')))
+            drop = 0;
         if (sep || conj || drop) {
             if (sep || conj) {
                 if (cur) { tk->t[tk->n][cur] = 0; tk->n++; cur = 0; }
