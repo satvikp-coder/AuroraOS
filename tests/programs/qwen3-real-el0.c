@@ -2,6 +2,9 @@
 #include <uvlayout.h>
 #include <qwen3_full.h>
 #include <qwen3_pieces.h>
+#ifdef Q3F_CHECK_PROMPT
+#include <qwen3_ascii_prompt.h>
+#endif
 
 #define SYS_TICKS 5
 #define SYS_MEM 10
@@ -41,6 +44,27 @@ static int verify_piece(uint32_t token, uint8_t *piece, size_t capacity)
 }
 #endif
 
+#ifdef Q3F_CHECK_PROMPT
+static int load_prompt(uint32_t tokens[2])
+{
+    const uint64_t prompt = 3;
+    uint64_t merges = 2;
+    struct model_info text_info, merge_info;
+    if (sc(SYS_MODEL, MODEL_INFO, (i64)prompt, (i64)&text_info, 0, 0) != 0 ||
+        sc(SYS_MODEL, MODEL_INFO, (i64)merges, (i64)&merge_info, 0, 0) != 0)
+        return Q3M_E_NOENT;
+    uint8_t text[64];
+    if (!text_info.size || text_info.size > sizeof(text)) return Q3M_E_BOUNDS;
+    if (sc(SYS_MODEL, MODEL_READ, (i64)prompt, 0, (i64)text, (i64)text_info.size) != (i64)text_info.size)
+        return Q3M_E_READ;
+    int count = q3p_encode_ascii(model_read, &merges, merge_info.size, text, (size_t)text_info.size, tokens, 2);
+    if (count < 0) return count;
+    if (count != 2) return Q3M_E_DIMS;
+    for (int i = 0; i < count; ++i) sayn("qwen-real: prompt token ", tokens[i]);
+    return Q3M_OK;
+}
+#endif
+
 void __attribute__((section(".text._start"))) _start(u64 mode)
 {
     if (mode != 1) quit(3);
@@ -74,7 +98,16 @@ void __attribute__((section(".text._start"))) _start(u64 mode)
     if (result == Q3M_OK) {
         say("qwen-real: verified 28-layer model index");
         u64 start = (u64)sc(SYS_TICKS, 0, 0, 0, 0, 0);
+#ifdef Q3F_CHECK_PROMPT
+        uint32_t tokens[2];
+        result = load_prompt(tokens);
+        if (result == Q3M_OK)
+            result = q3f_forward_token(arena, model_read, &object, tokens[0], 0, 0);
+        if (result == Q3M_OK)
+            result = q3f_forward_token(arena, model_read, &object, tokens[1], 1, &next);
+#else
         result = q3f_forward_token(arena, model_read, &object, 151643, 0, &next);
+#endif
         sayn("qwen-real: first elapsed ticks ", (u64)sc(SYS_TICKS, 0, 0, 0, 0, 0) - start);
     }
 #ifdef Q3F_CHECK_PIECES
@@ -83,6 +116,7 @@ void __attribute__((section(".text._start"))) _start(u64 mode)
 #endif
     union { float value; uint32_t bits; } logit = { .value = arena->last_logit };
 #ifdef Q3F_TWO_POSITION
+#ifndef Q3F_CHECK_PROMPT
     uint32_t second = 0;
     if (result == Q3M_OK) {
         u64 start = (u64)sc(SYS_TICKS, 0, 0, 0, 0, 0);
@@ -98,6 +132,7 @@ void __attribute__((section(".text._start"))) _start(u64 mode)
             sayn("qwen-real: second logit bits ", score.bits);
         }
     }
+#endif
     while (allocated) {
         if (sc(SYS_MEM, 11, (i64)arena->history[--allocated], 0, 0, 0) != 0) quit(3);
     }
