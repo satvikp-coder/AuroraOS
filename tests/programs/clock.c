@@ -216,7 +216,16 @@ void __attribute__((section(".text._start"))) _start(u64 mode)
         if (ev[1] == 0x82 && got >= 13 && ev[12]) {                    /* key down */
             u32 code = (u32)ev[8] | ((u32)ev[9] << 8);
             if (code == 16) { say("clock exit"); quit(0); }                       /* Q */
-            if (!running && (code == 2 || code == 6 || code == 3)) { preset = code == 2 ? 0 : code == 6 ? 1 : 2; done = 0; sayn("clock preset=", (u64)preset); refresh(); continue; }
+            if (!running && (code == 2 || code == 6 || code == 3)) {
+                int next = code == 2 ? 0 : code == 6 ? 1 : 2;
+                int changed = preset != next;
+                preset = next;
+                done = 0;
+                if (changed) send_text(5, 0, "P saves the preset");
+                refresh();
+                sayn("clock preset=", (u64)preset);
+                continue;
+            }
             switch (code) {
             case 31: start_timer(); break;                                  /* S */
             case 25: save_preset(); break;                                  /* P */
