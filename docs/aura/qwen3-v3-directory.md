@@ -38,3 +38,18 @@ sh tests/qemu/qwen3-real-el0-tests.sh mixed.aurq3
 The original converter invocation remains V2. Tests compare the native
 winner and logit with the same converted model on the host. Quality versus
 the original BF16 weights is measured separately.
+
+## Measured conversion and inference
+
+The published checkpoint converted to 613,788,920 bytes with the final
+decoder layer kept in BF16. A 256 MiB QEMU guest selected token 14582 from
+token 151643. The same converted model selected 14582 on the host. Their
+selected logits were 13.235804 and 13.235817. Boot, volume verification and
+inference took 134 seconds in the local QEMU run, before the subsequent
+row-scale read batching change. The inference arena used 67,504 bytes.
+
+The independent source BF16 reference also selected 14582 on that input,
+with logit 12.2307625. In a five-input position-zero comparison, source
+BF16 and V3 host top tokens matched for 151643, 5002, 9707 and 111566.
+For 1649 they selected 12478 and 38297 respectively. The converted
+model's fidelity remains partial.
