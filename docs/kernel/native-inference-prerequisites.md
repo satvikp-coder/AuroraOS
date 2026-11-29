@@ -1,8 +1,30 @@
-# Offline AI on AuroraOS: native inference prerequisites (assessment, not an implementation)
+# Offline AI on AuroraOS
 
-Status. Native EL0 tests exercise bounded synthetic projections from SYS_MODEL, a synthetic tokenizer and inference pipeline, and fixed-point attention primitives. Genuine Qwen3 weights, its tokenizer, full decoder execution, and generation still require native verification. This document also retains the original feasibility assessment.
+## Current native evidence
 
-Selected model: Qwen3-0.6B. The figures below about the model come from its public model card and are **UNVERIFIED here**; check them before sizing anything: roughly 0.6 billion parameters (about 0.44 billion outside the embedding table), 28 layers, hidden size 1024, a vocabulary of about 152,000 tokens.
+The opt-in QEMU fixture runs real Qwen3-0.6B weights in EL0. The V3 checkpoint
+streams from a read-only model volume using bounded SYS_MODEL calls. It
+generated tokens 14582 and 25 and decoded them as Question: using the
+published byte-piece table. The converted host and original BF16 reference
+selected the same IDs for that input. The arena used 80,856 bytes and four
+56 KiB slabs retained the first position's FP32 keys and values. Guest
+process and page accounting returned to baseline.
+
+The timed run used a 256 MiB Cortex-A53 QEMU TCG guest. Its decoder steps
+took 69,600 and 82,949 scheduler ticks and the complete test boot took 204
+seconds. These measurements describe emulation. The V3 conversion matched
+BF16 on four of five tested first-position inputs. Longer native context,
+full prompt compatibility, numerical validation on diverse inputs and Aura
+integration remain open.
+
+See [the native probe](../aura/qwen3-real-el0.md) and
+[the V3 tensor format](../aura/qwen3-v3-directory.md) for reproduction.
+
+## Original feasibility assessment
+
+The following resource estimates and next steps describe the starting
+point for native inference. Later work added streamed model volumes and
+quota-checked EL0 allocations, so a process need not hold the full weights.
 
 ## 1. Size arithmetic (estimates)
 
