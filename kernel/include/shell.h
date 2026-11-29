@@ -252,8 +252,12 @@ int  shell_mic_stop(struct shell *sh);
 void shell_mic_owner_gone(struct shell *sh, uint32_t pid, uint64_t gen);
 int  shell_pin_set(struct shell *sh, const uint8_t salt[PIN_SALT_LEN], const char *digits, size_t len);
 int  shell_pin_lock(struct shell *sh);
+/* Boot only: activate a verified record or, with NULL, lock on a storage error. */
+void shell_pin_boot(struct shell *sh, const struct pin_lock *restored);
 int  shell_is_locked(const struct shell *sh);
 int  shell_mic_prompt_open(struct shell *sh, uint32_t principal, uint32_t pid, uint64_t gen, const char *requester_name);
+enum mic_request_result { MIC_REQUEST_DENIED, MIC_REQUEST_PENDING, MIC_REQUEST_ALLOWED };
+int shell_mic_consume_for(struct shell *sh, uint32_t principal, uint32_t pid, uint64_t gen);
 int  shell_mic_take_decision(struct shell *sh, uint32_t *principal, uint32_t *pid, uint64_t *gen, int *allowed);
 void shell_set_pointer(struct shell *sh, int32_t x, int32_t y);
 /* Route one normalised input event. Returns 1 if anything visible may have changed. */

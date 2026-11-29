@@ -113,6 +113,8 @@ cc $CFLAGS -o "$OUT/ledger_test" "$ROOT/tests/kernel-host/ledger_test.c" "$ROOT/
 "$OUT/passport_enforce_test"
 cc $CFLAGS -o "$OUT/pin_lock_test" "$ROOT/tests/kernel-host/pin_lock_test.c" "$ROOT/kernel/crypto/sha256.c"
 "$OUT/pin_lock_test"
+cc $CFLAGS -o "$OUT/pin_store_test" "$ROOT/tests/kernel-host/pin_store_test.c" "$ROOT/kernel/fs/pin_store.c" "$ROOT/kernel/fs/afs.c" "$ROOT/kernel/crypto/sha256.c"
+"$OUT/pin_store_test"
 "$OUT/trail_test"
 "$OUT/index_model_test"
 python3 "$ROOT/tests/aura-eval/selftest.py"
@@ -164,6 +166,8 @@ cc $CFLAGS -o "$OUT/qwen3_generate_test" "$ROOT/tests/kernel-host/qwen3_generate
 "$OUT/qwen3_generate_test"
 cc $CFLAGS -o "$OUT/model_shed_test" "$ROOT/tests/kernel-host/model_shed_test.c" "$ROOT/kernel/ui/aura_cmd.c"
 "$OUT/model_shed_test"
+cc $CFLAGS -DQ3F_TWO_POSITION -o "$OUT/qwen3_full_two_test" "$ROOT/tests/kernel-host/qwen3_full_test.c" -lm
+"$OUT/qwen3_full_two_test"
 cc $CFLAGS -DQ3F_SINGLE_POSITION -o "$OUT/qwen3_full_compact_test" "$ROOT/tests/kernel-host/qwen3_full_test.c" -lm
 "$OUT/qwen3_full_compact_test"
 cc $CFLAGS -o "$OUT/qwen3_full_test" "$ROOT/tests/kernel-host/qwen3_full_test.c" -lm

@@ -356,6 +356,20 @@ int main(void)
     shell_mic_owner_gone(&sh, 4, 1); /* matching gen clears */
     CHECK("matching owner_gone clears mic badge", shell_find(&sh, 0xF611u) < 0 && sh.mic.state == MIC_IND_OFF);
 
+    /* Boot lock must contain input even when the enrolled record is unreadable. */
+    shell_init(&sh, 1024, 768);
+    shell_pin_boot(&sh, 0);
+    CHECK("missing PIN data after a storage error locks with an explicit message",
+          shell_is_locked(&sh) && strcmp(sh.pin_msg, "PIN data unavailable") == 0);
+    CHECK("unavailable credentials have no entry or unlock control",
+          shell_find(&sh, 0xF703u) < 0 && shell_find(&sh, SID_PIN_UNLOCK) < 0);
+    shell_handle(&sh, &((struct input_event){ .kind = IN_TEXT, .ch = '9' }));
+    shell_handle(&sh, &((struct input_event){ .kind = IN_KEY_DOWN, .key = KEY_ENTER }));
+    shell_handle(&sh, &((struct input_event){ .kind = IN_KEY_DOWN, .key = KEY_ESC }));
+    CHECK("PIN and navigation keys cannot leave the unavailable lock",
+          shell_is_locked(&sh) && sh.pin_len == 0 && sh.screen == SCR_HOME);
+    shell_init(&sh, 1024, 768);
+
     /* PIN lock overlay integration */
     static const uint8_t pin_salt[PIN_SALT_LEN] = { 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16 };
     CHECK("shell_pin_set locks shell", shell_pin_set(&sh, pin_salt, "2468", 4) == PIN_OK && shell_is_locked(&sh));
@@ -375,6 +389,20 @@ int main(void)
     shell_handle(&sh, &((struct input_event){ .kind = IN_KEY_DOWN, .key = KEY_ENTER }));
     CHECK("correct PIN unlocks shell", !shell_is_locked(&sh) && shell_find(&sh, 0xF702u) < 0);
 
+    uint8_t pin_record[PIN_REC_BYTES];
+    struct pin_lock restored;
+    pin_init(&restored);
+    CHECK("an unlocked session exports a credential that imports locked",
+          pin_export(&sh.pin, pin_record) == PIN_OK &&
+          pin_import(&restored, pin_record, 0) == PIN_OK);
+    shell_init(&sh, 1024, 768);
+    shell_pin_boot(&sh, &restored);
+    CHECK("restored credential locks the fresh shell and presents the modal",
+          shell_is_locked(&sh) && shell_find(&sh, SID_PIN_UNLOCK) >= 0);
+    for (int i = 0; i < 4; i++) shell_handle(&sh, &((struct input_event){ .kind = IN_TEXT, .ch = good_pin[i] }));
+    shell_handle(&sh, &((struct input_event){ .kind = IN_KEY_DOWN, .key = KEY_ENTER }));
+    CHECK("restored PIN unlocks through shell input", !shell_is_locked(&sh));
+
     /* Explicit re-lock works */
     CHECK("shell_pin_lock re-locks", shell_pin_lock(&sh) == PIN_OK && shell_is_locked(&sh));
 
@@ -393,6 +421,29 @@ int main(void)
     shell_handle(&sh, &((struct input_event){ .kind = IN_KEY_DOWN, .key = KEY_TAB }));
     shell_handle(&sh, &((struct input_event){ .kind = IN_KEY_DOWN, .key = KEY_ENTER }));
     CHECK("Allow Mic approves prompt", shell_mic_take_decision(&sh, &dp, &dpid, &dgen, &dallow) == 1 && dallow == 1 && dgen == 3);
+
+    CHECK("request opens", shell_mic_prompt_open(&sh, 601, 7, 5, "Aura") == 0);
+    CHECK("only bound instance sees pending",
+          shell_mic_consume_for(&sh, 601, 7, 5) == MIC_REQUEST_PENDING &&
+          shell_mic_consume_for(&sh, 601, 7, 6) == MIC_REQUEST_DENIED);
+    shell_handle(&sh, &((struct input_event){ .kind = IN_KEY_DOWN, .key = KEY_TAB }));
+    shell_handle(&sh, &((struct input_event){ .kind = IN_KEY_DOWN, .key = KEY_ENTER }));
+    CHECK("unconsumed allow cannot be replaced or stolen",
+          shell_mic_prompt_open(&sh, 602, 8, 6, "Other") < 0 &&
+          shell_mic_consume_for(&sh, 602, 7, 5) == MIC_REQUEST_DENIED &&
+          shell_mic_consume_for(&sh, 601, 8, 5) == MIC_REQUEST_DENIED);
+    shell_mic_owner_gone(&sh, 7, 4);
+    CHECK("allow is one shot",
+          shell_mic_consume_for(&sh, 601, 7, 5) == MIC_REQUEST_ALLOWED &&
+          shell_mic_consume_for(&sh, 601, 7, 5) == MIC_REQUEST_DENIED);
+    CHECK("request opens before owner exits", shell_mic_prompt_open(&sh, 601, 7, 5, "Aura") == 0);
+    shell_handle(&sh, &((struct input_event){ .kind = IN_KEY_DOWN, .key = KEY_TAB }));
+    shell_handle(&sh, &((struct input_event){ .kind = IN_KEY_DOWN, .key = KEY_ENTER }));
+    shell_mic_owner_gone(&sh, 7, 5);
+    CHECK("exit drops unconsumed allow", shell_mic_consume_for(&sh, 601, 7, 5) == MIC_REQUEST_DENIED);
+    CHECK("request opens before lock", shell_mic_prompt_open(&sh, 601, 7, 6, "Aura") == 0);
+    CHECK("lock clears pending identity and modal", shell_pin_lock(&sh) == PIN_OK &&
+          !sh.mic_prompt_open && !sh.mic_req_gen && !sh.mic_perm_decision);
 
     printf("shell: %d passed, %d failed\n", passed, failed);
     free(base);

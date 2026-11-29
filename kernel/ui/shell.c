@@ -886,7 +886,7 @@ static void aura_flow(struct shell *sh, const struct geo *g, int opt)
 /* Typed text goes to the command field; Enter runs it unless a control has focus (then that control handles Enter); Escape clears a non-empty command. */
 static int aura_input(struct shell *sh, const struct input_event *e)
 {
-    if (sh->screen != SCR_AURA || sh->about_open || sh->corner_open || sh->review_open) return 0;
+    if (sh->screen != SCR_AURA || sh->about_open || sh->corner_open || sh->review_open || sh->mic_prompt_open) return 0;
     if (e->kind == IN_TEXT) {
         sh->fx.focus = -1;
         if (e->ch >= 0x20 && e->ch <= 0x7e && sh->aura_len < AURA_CMD_MAX) { sh->aura_in[sh->aura_len++] = (char)e->ch; sh->aura_msg[0] = 0; sh->aura_state = 0; aura_refresh(sh); }
@@ -1110,7 +1110,7 @@ int64_t shell_review_open(struct shell *sh, uint64_t now_ms, const struct rv_req
 {
     if (!sh || !q || !caps) return RV_E_ARG;
     if (!sh->caps.keyboard) return RV_E_STATE;                                       /* a review needs a keyboard: with none, S1 stays unavailable */
-    if (sh->review_open || sh->about_open || sh->corner_open) return RV_E_BUSY;
+    if (sh->review_open || sh->about_open || sh->corner_open || sh->mic_prompt_open) return RV_E_BUSY;
     shell_set_now_ms(sh, now_ms);
     int64_t t = rv_open(&sh->rv, now_ms, q, caps);
     if (t <= 0) return t;
@@ -1327,7 +1327,7 @@ static void mic_badge_add(struct shell *sh)
 /* ---- Hold-to-confirm DEMO (Plan C5, spec 2d). The compositor owns it: the pure state machine (hold.c) decides, this code only feeds it real input events and shows
  * the result. It confirms nothing real and enables no action: env.hold_input stays 0 and S3 stays unavailable. No client can reach it (shell_handle is
  * never fed a client's events, and the screen has no protocol surface). ---- */
-static int hold_modal(const struct shell *sh) { return sh->review_open || sh->about_open || sh->corner_open; }
+static int hold_modal(const struct shell *sh) { return sh->review_open || sh->about_open || sh->corner_open || sh->mic_prompt_open; }
 static void hold_sync(struct shell *sh)                       /* derive the sticky status and the spoken line from the machine's state; speak only changes */
 {
     uint32_t seg = hold_segments(&sh->hd, sh->now_ms);
@@ -1423,6 +1423,14 @@ static void pin_lock_scaled(struct shell *sh, const struct geo *g)
     struct ui_widget *t = add(sh, x + 16, iy, iw, th, 0, UI_LAYER_MODAL, UI_LABEL, "AuroraOS Locked", P->surface, 0xF702u, SOLID);
     if (t) { t->font_size = f18.size; t->mag = f18.mag; t->bold = 1; t->ink = P->ink; }
     iy += th + 8;
+    if (sh->pin.state == PIN_STATE_UNAVAILABLE) {
+        int32_t mh = lh_of(f14, 0) + 4;
+        struct ui_widget *msg = add(sh, x + 16, iy, iw, mh, 0, UI_LAYER_MODAL, UI_LABEL,
+                                    sh->pin_msg, P->surface, 0xF704u, SOLID);
+        if (msg) { msg->font_size = f14.size; msg->mag = f14.mag; msg->ink = P->ink; }
+        if (d) d->c.h = iy + mh + 16 - y;
+        return;
+    }
     for (uint8_t i = 0; i < sh->pin_len && i < PIN_MAX_LEN; i++) sh->pin_dots[i] = '*';
     sh->pin_dots[sh->pin_len <= PIN_MAX_LEN ? sh->pin_len : PIN_MAX_LEN] = 0;
     const char *dots = sh->pin_len ? sh->pin_dots : "(enter 4-8 digit PIN)";
@@ -1598,7 +1606,24 @@ void shell_init(struct shell *sh, uint32_t width, uint32_t height)
 
 int shell_is_locked(const struct shell *sh)
 {
-    return sh && (sh->pin.state == PIN_STATE_LOCKED || sh->pin.state == PIN_STATE_LOCKOUT);
+    return sh && (sh->pin.state == PIN_STATE_LOCKED || sh->pin.state == PIN_STATE_LOCKOUT ||
+                  sh->pin.state == PIN_STATE_UNAVAILABLE);
+}
+
+void shell_pin_boot(struct shell *sh, const struct pin_lock *restored)
+{
+    if (!sh || sh->pin.state != PIN_STATE_UNSET) return;
+    if (restored && (restored->state == PIN_STATE_LOCKED || restored->state == PIN_STATE_LOCKOUT)) {
+        sh->pin = *restored;
+        scpy(sh->pin_msg, sizeof sh->pin_msg,
+             sh->pin.state == PIN_STATE_LOCKOUT ? "Too many attempts; locked out" : "Enter PIN to unlock");
+    } else {
+        sh->pin.state = PIN_STATE_UNAVAILABLE;
+        scpy(sh->pin_msg, sizeof sh->pin_msg, "PIN data unavailable");
+    }
+    build(sh);
+    ui_modal_push(&sh->fx, UI_LAYER_MODAL);
+    sh->dirty = 1;
 }
 
 int shell_pin_set(struct shell *sh, const uint8_t salt[PIN_SALT_LEN], const char *digits, size_t len)
@@ -1606,6 +1631,7 @@ int shell_pin_set(struct shell *sh, const uint8_t salt[PIN_SALT_LEN], const char
     if (!sh) return PIN_E_ARG;
     int rc = pin_set(&sh->pin, salt, digits, len);
     if (rc == PIN_OK) {
+        shell_mic_owner_gone(sh, sh->mic_req_pid, sh->mic_req_gen);
         (void)mic_ind_stop(&sh->mic, MIC_ACTOR_COMPOSITOR);
         for (size_t i = 0; i < sizeof(sh->pin_buf); ++i) sh->pin_buf[i] = 0;
         sh->pin_len = 0;
@@ -1622,6 +1648,7 @@ int shell_pin_lock(struct shell *sh)
     if (!sh) return PIN_E_ARG;
     int rc = pin_lock_now(&sh->pin);
     if (rc == PIN_OK && shell_is_locked(sh)) {
+        shell_mic_owner_gone(sh, sh->mic_req_pid, sh->mic_req_gen);
         (void)mic_ind_stop(&sh->mic, MIC_ACTOR_COMPOSITOR);
         for (size_t i = 0; i < sizeof(sh->pin_buf); ++i) sh->pin_buf[i] = 0;
         sh->pin_len = 0;
@@ -1653,10 +1680,13 @@ void shell_mic_owner_gone(struct shell *sh, uint32_t pid, uint64_t gen)
 {
     if (!sh) return;
     int changed = mic_ind_owner_gone(&sh->mic, pid, gen);
-    if (sh->mic_prompt_open && sh->mic_req_pid == pid && sh->mic_req_gen == gen) {
+    if ((sh->mic_prompt_open || sh->mic_perm_decision) &&
+        sh->mic_req_pid == pid && sh->mic_req_gen == gen) {
+        if (sh->mic_prompt_open) ui_modal_pop(&sh->fx);
         sh->mic_prompt_open = 0;
         sh->mic_perm_decision = 0;
-        ui_modal_pop(&sh->fx);
+        sh->mic_req_principal = sh->mic_req_pid = 0;
+        sh->mic_req_gen = 0;
         changed = 1;
     }
     if (changed) { build(sh); sh->dirty = 1; }
@@ -1664,8 +1694,8 @@ void shell_mic_owner_gone(struct shell *sh, uint32_t pid, uint64_t gen)
 
 int shell_mic_prompt_open(struct shell *sh, uint32_t principal, uint32_t pid, uint64_t gen, const char *requester_name)
 {
-    if (!sh || !requester_name || !requester_name[0] || !pid) return -1;
-    if (shell_is_locked(sh) || sh->review_open || sh->about_open || sh->corner_open || sh->mic_prompt_open)
+    if (!sh || !requester_name || !requester_name[0] || !pid || !gen || !principal || principal == UINT32_MAX) return -1;
+    if (shell_is_locked(sh) || sh->review_open || sh->about_open || sh->corner_open || sh->mic_prompt_open || sh->mic_perm_decision)
         return -2;
     sh->mic_prompt_open = 1;
     sh->mic_perm_decision = 0;
@@ -1691,7 +1721,19 @@ int shell_mic_take_decision(struct shell *sh, uint32_t *principal, uint32_t *pid
     if (gen) *gen = sh->mic_req_gen;
     if (allowed) *allowed = (sh->mic_perm_decision == 1) ? 1 : 0;
     sh->mic_perm_decision = 0;
+    sh->mic_req_principal = sh->mic_req_pid = 0;
+    sh->mic_req_gen = 0;
     return 1;
+}
+
+int shell_mic_consume_for(struct shell *sh, uint32_t principal, uint32_t pid, uint64_t gen)
+{
+    if (!sh || shell_is_locked(sh) || sh->mic_req_principal != principal ||
+        sh->mic_req_pid != pid || sh->mic_req_gen != gen) return MIC_REQUEST_DENIED;
+    if (sh->mic_prompt_open) return MIC_REQUEST_PENDING;
+    int allowed;
+    return shell_mic_take_decision(sh, NULL, NULL, NULL, &allowed) && allowed
+        ? MIC_REQUEST_ALLOWED : MIC_REQUEST_DENIED;
 }
 
 int shell_set_text_scale(struct shell *sh, uint32_t pct)
@@ -1934,6 +1976,10 @@ static void pin_submit(struct shell *sh)
 static int pin_input(struct shell *sh, const struct input_event *e)
 {
     if (!shell_is_locked(sh)) return 0;
+    if (sh->pin.state == PIN_STATE_UNAVAILABLE) {
+        if (e->kind == IN_PTR_MOVE) shell_set_pointer(sh, e->x, e->y);
+        return 1;
+    }
     if (e->kind == IN_TEXT) {
         if (e->ch >= '0' && e->ch <= '9' && sh->pin_len < PIN_MAX_LEN) {
             sh->pin_buf[sh->pin_len++] = (char)e->ch;
@@ -1966,6 +2012,7 @@ static int pin_input(struct shell *sh, const struct input_event *e)
 static int shell_handle_core(struct shell *sh, const struct input_event *e)
 {
     uint32_t r = SHELL_NONE;
+    if (sh->mic_prompt_open && e->kind == IN_KEY_DOWN && e->repeat) return 1;
     if (pin_input(sh, e)) { build(sh); sh->dirty = 1; return 1; }
     if (index_input(sh, e) || aura_input(sh, e)) { build(sh); sh->dirty = 1; return 1; }   /* rebuild: hit testing must see the layout the user sees */
     switch (e->kind) {

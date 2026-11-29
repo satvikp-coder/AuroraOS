@@ -21,6 +21,7 @@
 #include <virtio_snd.h>
 #include <virtqueue.h>
 #include <vsnd.h>
+#include <audiosys.h>
 #include <proc.h>
 #include <capture_lifecycle.h>
 #include <tts_synth.h>
@@ -128,6 +129,11 @@ static int vsnd_check_audio_cap(uint32_t principal, uint8_t cap)
     return 0;
 }
 
+int vsnd_can_record(uint32_t principal)
+{
+    return vsnd_check_audio_cap(principal, AUDIO_CAP_RECORD);
+}
+
 /* Revoke all audio capabilities for a principal (used when process exits).
  * Returns number of grants revoked. */
 int vsnd_revoke_audio(uint32_t principal)
@@ -136,6 +142,7 @@ int vsnd_revoke_audio(uint32_t principal)
     if (capture_owner_principal == principal) {
         capture_owner_principal = 0;
     }
+    audio_mic_revoke(principal);
     cap_table_revoke_principal(&capture_sessions, principal);
     for (int i = 0; i < AUDIO_MAX_GRANTS; i++) {
         if (audio_grants[i].used && audio_grants[i].principal == principal) {

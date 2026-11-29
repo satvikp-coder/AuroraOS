@@ -42,7 +42,19 @@ static int run(const char *app, int infer, enum proc_state *st, int *code)
     struct proc *p = proc_get(pid);
     if (!p || p->principal != APP_ID) { destroy_all(); return 0; }
     if (infer && (proc_set_service_principal(pid, PRINCIPAL_INFER) != 0 || p->principal != PRINCIPAL_INFER)) { destroy_all(); return 0; }
-    uint64_t r = sched_run(120000);
+    uint64_t budget = 120000;
+#ifdef AURORA_INFER_LONG_TEST
+    /* Real models on TCG need more than two minutes, unlike CI fixtures. */
+    if (infer) budget = 360000;
+#endif
+    uint64_t r = sched_run(budget);
+    if (r != SCHED_ALL_DONE) {
+        console_puts("[infer-test] scheduler result ");
+        console_dec(r);
+        console_puts(" after ");
+        console_dec(sched_ticks());
+        console_puts(" ticks\n");
+    }
     *st = p->state; *code = p->exit_code;
     destroy_all();
     return r == SCHED_ALL_DONE;
