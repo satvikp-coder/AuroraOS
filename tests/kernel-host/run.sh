@@ -180,3 +180,5 @@ cc $CFLAGS -o "$OUT/audiosys_test" "$ROOT/tests/kernel-host/audiosys_test.c" "$R
 "$OUT/audiosys_test"
 cc $CFLAGS -o "$OUT/speech_eval_test" "$ROOT/tests/kernel-host/speech_eval_test.c" "$ROOT/kernel/proc/audio_vad.c" "$ROOT/kernel/ui/aura_cmd.c" "$ROOT/kernel/ui/broker_policy.c"
 "$OUT/speech_eval_test"
+cc $CFLAGS -o "$OUT/aura_infer_svc_test" "$ROOT/tests/kernel-host/aura_infer_svc_test.c" "$ROOT/kernel/ui/aura_cmd.c"
+"$OUT/aura_infer_svc_test"
