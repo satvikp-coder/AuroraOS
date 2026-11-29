@@ -15,11 +15,16 @@ enum {
     AUDIO_OP_CAP_START   = 3,  /* x1 = handle.slot, x2 = handle.serial */
     AUDIO_OP_CAP_STOP    = 4,  /* x1 = handle.slot, x2 = handle.serial */
     AUDIO_OP_CAP_RELEASE = 5,  /* x1 = handle.slot, x2 = handle.serial */
-    AUDIO_OP_PLAY_TTS    = 6   /* x1 = stream_id, x2 = user const char *text, x3 = len (1..6) */
+    AUDIO_OP_PLAY_TTS    = 6,  /* x1 = stream_id, x2 = user const char *text, x3 = len (1..6) */
+    AUDIO_OP_MIC_REQUEST = 7   /* request compositor review before a logical CAP_START */
 };
 
 struct proc;
 int64_t audio_syscall(struct proc *p, uint64_t op, uint64_t a1, uint64_t a2, uint64_t a3);
+/* Trusted compositor bridge, called with the scheduler's process record. */
+int audio_mic_request(struct proc *p);
+int audio_mic_consume(struct proc *p);
+void audio_mic_revoke(uint32_t principal);
 void    audio_proc_cleanup(struct proc *p);
 
 #endif /* AURORA_AUDIOSYS_H */

@@ -22,6 +22,7 @@
 #include <timersys.h>
 #include <ledger.h>
 #include <vsnd.h>
+#include <audiosys.h>
 
 /* The shell's own identity for the settings registry. Kernel code (this file, at boot) grants it appearance and attention rights, and NOT the
  * system right: the registry, not the UI, decides, so the Aura-mode setting stays refused. No process can ever hold this principal. */
@@ -96,6 +97,24 @@ static void churn_step(void)
 
 /* Free the slot of every process that has finished or faulted (kernel code only: there is no syscall for this). */
 static struct shell SH;
+#if defined(AURORA_SHELL_CLIENTS) && (AURORA_SHELL_CLIENTS & 8388608)
+#define MIC_TEST_PRINCIPAL 611u
+static unsigned mic_test_launches, mic_test_frames;
+static void mic_test_launch(void)
+{
+    const char *name = mic_test_launches ? "mic_again" : "mic_first";
+    int pid = 0, detail = 0;
+    if (vsnd_grant_audio(MIC_TEST_PRINCIPAL, AUDIO_CAP_RECORD) ||
+        launch_register(name, "micclient.elf", MIC_TEST_PRINCIPAL, mic_test_launches + 1) != LAUNCH_OK ||
+        launch_app(name, &pid, &detail) != LAUNCH_OK) {
+        console_puts("mic fixture launch failed\n");
+        return;
+    }
+    mic_test_launches++;
+    console_puts("mic fixture instance pid="); console_dec((uint64_t)pid);
+    console_puts(" gen="); console_dec(proc_get(pid)->gen); console_puts("\n");
+}
+#endif
 static void reap(void)
 {
     for (int pid = 1; pid <= PROC_MAX; pid++) {
@@ -111,7 +130,14 @@ static void reap(void)
         vsnd_revoke_audio(p->principal);                         /* revoke audio capabilities for this principal */
         shell_mic_owner_gone(&SH, (uint32_t)pid, p->gen);        /* clear compositor listening indicator on exit */
         shell_review_requester_gone(&SH, (uint32_t)pid, p->gen);  /* a review it asked for dies with it */
+#if defined(AURORA_SHELL_CLIENTS) && (AURORA_SHELL_CLIENTS & 8388608)
+        int replace_mic = p->principal == MIC_TEST_PRINCIPAL && mic_test_launches == 1 &&
+                          p->state == PROC_TERMINATED && !p->exit_code;
+#endif
         proc_destroy(pid);
+#if defined(AURORA_SHELL_CLIENTS) && (AURORA_SHELL_CLIENTS & 8388608)
+        if (replace_mic) mic_test_launch();
+#endif
     }
 }
 
@@ -180,7 +206,7 @@ static const char *client_name(uint8_t pid) { struct proc *p = proc_get(pid); re
  * the event was consumed and the shell must not see it. */
 static int route_client(const struct input_event *e)
 {
-    int blocked = SH.about_open || SH.corner_open || SH.review_open || shell_is_locked(&SH);     /* a modal (review or PIN lock included) withholds EVERYTHING from clients */
+    int blocked = SH.about_open || SH.corner_open || SH.review_open || SH.mic_prompt_open || shell_is_locked(&SH);     /* a modal (review or PIN lock included) withholds EVERYTHING from clients */
     switch (e->kind) {
     case IN_PTR_MOVE:
         if (!blocked) ui_sys_pointer(e->x, e->y, 0, 0);
@@ -207,6 +233,31 @@ static int route_client(const struct input_event *e)
     }
 }
 static int up;
+static int mic_needs_present;
+
+int audio_mic_request(struct proc *p)
+{
+    if (!up || (!SH.caps.keyboard && !SH.caps.pointer)) return AE_ENOSYS;
+    if (proc_get(p->pid) != p || shell_is_locked(&SH)) return AE_EPERM;
+    if (shell_mic_prompt_open(&SH, p->principal, (uint32_t)p->pid, p->gen, p->name)) return AE_EAGAIN;
+    mic_needs_present = 1;
+    return AE_OK;
+}
+
+int audio_mic_consume(struct proc *p)
+{
+    if (!up || proc_get(p->pid) != p || shell_is_locked(&SH)) return AE_EPERM;
+    int decision = shell_mic_consume_for(&SH, p->principal, (uint32_t)p->pid, p->gen);
+    if (decision == MIC_REQUEST_PENDING) return AE_EAGAIN;
+    return decision == MIC_REQUEST_ALLOWED ? AE_OK : AE_EPERM;
+}
+
+void audio_mic_revoke(uint32_t principal)
+{
+    if (up && SH.mic_req_principal == principal)
+        shell_mic_owner_gone(&SH, SH.mic_req_pid, SH.mic_req_gen);
+}
+
 
 static void present(void)
 {
@@ -337,6 +388,9 @@ void shell_loop(struct input_state *in)
     console_puts(" pointers="); console_dec((uint64_t)vi->pointers); console_puts("\n");
 #ifdef AURORA_SHELL_CLIENTS
     launch_clients();
+#if AURORA_SHELL_CLIENTS & 8388608
+    mic_test_launch();
+#endif
 #endif
     sched_set_preempt(1, SHELL_QUANTUM_TICKS);
     int timer_on = 1;
@@ -357,11 +411,38 @@ void shell_loop(struct input_state *in)
         /* Execute broker-approved requests of EL0 clients that are STILL the same live instance BEFORE reading input, and show the result at once: the user's
          * next click is then resolved against the screen they actually see, and a press that began on the old layout is dropped (an EL0 navigation must never
          * redirect a click onto a control of a screen the user has not seen). */
-        if (broker_drain(&SH) > 0) { SH.fx.pressed = -1; if (SH.dirty) present(); }
+        if (mic_needs_present) {
+            mic_needs_present = 0;
+            if (SH.mic_prompt_open) {
+                /* Input queued before this modal was visible cannot approve it. */
+                struct input_event stale;
+                vinput_poll(in);
+                while (input_pop(in, &stale)) {}
+                const struct gfx_surface *surface = gfx_get_surface();
+                if (surface && shell_draw(&SH, surface) == GFX_OK) {
+                    gfx_present(NULL);
+#if defined(AURORA_SHELL_CLIENTS) && (AURORA_SHELL_CLIENTS & 8388608)
+                    console_puts("mic fixture presented "); console_dec(++mic_test_frames); console_puts("\n");
+#endif
+                }
+                else audio_mic_revoke(SH.mic_req_principal);
+            }
+        }
+        if (!SH.mic_prompt_open && broker_drain(&SH) > 0) { SH.fx.pressed = -1; if (SH.dirty) present(); }
         shell_set_now_ms(&SH, timersys_now_ms());                /* the time of the input about to be handled: the review windows are judged against it */
         vinput_poll(in);
         struct input_event e;
         while (input_pop(in, &e)) { if (!route_client(&e)) shell_handle(&SH, &e); }
+#if defined(AURORA_SHELL_CLIENTS) && (AURORA_SHELL_CLIENTS & 8388608)
+        static int signalled;
+        if (!signalled && mic_test_frames == 3 && SH.mic_perm_decision == 1 &&
+            SH.mic_req_principal == MIC_TEST_PRINCIPAL) {
+            fs_id_t id;
+            signalled = 1;
+            if (fs_create(MIC_TEST_PRINCIPAL, "mic.exit", FS_PERM_DEFAULT, &id) != FS_OK)
+                console_puts("mic fixture signal failed\n");
+        }
+#endif
         { uint32_t d = uip_digest(ui_sys_state()); if (d != cdig) { cdig = d; SH.dirty = 1; } }     /* a client committed, appeared, vanished or changed focus */
         shell_set_uptime(&SH, (uint32_t)((timer_count() - t0) / hz));
         shell_tick(&SH, timersys_now_ms());                      /* timers and the toast follow the monotonic counter, whatever screen is showing */

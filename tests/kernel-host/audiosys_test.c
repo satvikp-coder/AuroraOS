@@ -4,7 +4,10 @@
 #include <stdio.h>
 
 static int open_calls, prepare_calls, write_ok, copy_ok, release_calls;
-static int open_result;
+static int open_result, record_right, approval, requests, starts;
+int vsnd_can_record(uint32_t principal) { return principal == 602 && record_right; }
+int audio_mic_request(struct proc *p) { requests++; return p->pid == 3 && p->gen == 1 ? AE_OK : AE_EPERM; }
+int audio_mic_consume(struct proc *p) { (void)p; int rc = approval; approval = AE_EPERM; return rc; }
 
 int user_writable(uint64_t va, size_t n) { return va == 8 && n == sizeof(struct cap_handle) && write_ok; }
 int copy_to_user(uint64_t va, const void *src, size_t n)
@@ -28,7 +31,7 @@ int vsnd_capture_prepare(struct cap_handle h, struct cap_owner owner, uint32_t c
     prepare_calls++;
     return CAP_OK;
 }
-int vsnd_capture_start(struct cap_handle h, struct cap_owner owner) { (void)h; (void)owner; return CAP_E_OWNER; }
+int vsnd_capture_start(struct cap_handle h, struct cap_owner owner) { (void)h; (void)owner; starts++; return CAP_OK; }
 int vsnd_capture_stop(struct cap_handle h, struct cap_owner owner) { (void)h; (void)owner; return CAP_E_STATE; }
 int vsnd_capture_release(struct cap_handle h, struct cap_owner owner)
 {
@@ -58,6 +61,16 @@ int main(void)
     CHECK(audio_syscall(&p, AUDIO_OP_CAP_START, 0, 1, 0) == AE_EPERM);
     CHECK(audio_syscall(&p, AUDIO_OP_CAP_STOP, 0, 1, 0) == AE_EINVAL);
     CHECK(audio_syscall(&p, AUDIO_OP_PLAY_TTS, UINT64_C(1) << 32, 8, 1) == AE_EINVAL);
-    puts("audio_syscall: 10 passed, 0 failed");
+    p.pid = 3;
+    CHECK(audio_syscall(&p, AUDIO_OP_MIC_REQUEST, 0, 0, 0) == AE_EPERM && requests == 0);
+    record_right = 1;
+    CHECK(audio_syscall(&p, AUDIO_OP_MIC_REQUEST, 0, 0, 0) == AE_OK && requests == 1);
+    approval = AE_EAGAIN;
+    CHECK(audio_syscall(&p, AUDIO_OP_CAP_START, 0, 1, 0) == AE_EAGAIN && !starts);
+    CHECK(audio_syscall(&p, AUDIO_OP_CAP_START, 0, 1, 0) == AE_EPERM && !starts);
+    approval = AE_OK;
+    CHECK(audio_syscall(&p, AUDIO_OP_CAP_START, 0, 1, 0) == AE_OK && starts == 1);
+    CHECK(audio_syscall(&p, AUDIO_OP_CAP_START, 0, 1, 0) == AE_EPERM && starts == 1);
+    puts("audio_syscall: 16 passed, 0 failed");
     return 0;
 }

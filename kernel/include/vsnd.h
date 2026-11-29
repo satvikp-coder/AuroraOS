@@ -37,6 +37,7 @@ int vsnd_play_tone(uint32_t stream_id, uint32_t freq_hz, uint32_t duration_ms);
 int vsnd_play_tts(uint32_t stream_id, const char *text, size_t len);
 
 /* Audio capability management (kernel code only). */
+int vsnd_can_record(uint32_t principal);
 int vsnd_grant_audio(uint32_t principal, uint8_t caps);   /* grant audio capabilities to a principal; 0 on success, -1 on error */
 int vsnd_revoke_audio(uint32_t principal);                 /* revoke all audio capabilities for a principal; returns count revoked */
 
