@@ -238,6 +238,8 @@ int main(int argc, char **argv)
 #ifdef Q3F_COMPACT_HISTORY
 #ifdef Q3F_THREE_POSITION
     static uint16_t slabs[4][Q3F_HISTORY_SLAB_BYTES / sizeof(uint16_t)];
+#elif defined(Q3F_GEN5)
+    static uint8_t slabs[4][Q3F_HISTORY_SLAB_BYTES];
 #else
     static float slabs[4][Q3F_HISTORY_SLAB_BYTES / sizeof(float)];
 #endif
@@ -274,6 +276,34 @@ int main(int argc, char **argv)
             fabsf(vector[i+64] - sinf(angle)) > 2e-7f) accurate = 0;
     }
     CHECK("position-two RoPE matches libm across 64 frequencies", accurate);
+#endif
+#ifdef Q3F_GEN5
+    _Static_assert(sizeof(slabs) == 4u * Q3F_HISTORY_SLAB_BYTES && Q3F_HISTORY_SLAB_BYTES <= 65536u, "four <=64 KiB int8 slabs");
+    float kv_src[Q3F_MAX_KV_DIM];
+    uint8_t kv_dst[Q3F_INT8_VEC_BYTES];
+    for (unsigned i = 0; i < Q3F_MAX_KV_DIM; ++i) kv_src[i] = ((int)(i % 17) - 8) * 0.25f;
+    CHECK("int8 per-head KV pack succeeds", q3f_pack_int8_vec(kv_src, Q3F_MAX_KV_DIM, kv_dst) == Q3M_OK);
+    float tmp_h[128];
+    const float *got_h = q3f_history_head_i8(kv_dst, 0, 1, 0, 2, 128, kv_src, tmp_h);
+    float max_kv_err = 0.0f;
+    for (unsigned d = 0; d < 128; ++d) {
+        float e = fabsf(got_h[d] - kv_src[2u * 128u + d]);
+        if (e > max_kv_err) max_kv_err = e;
+    }
+    CHECK("int8 per-head KV dequant error < 0.03", max_kv_err < 0.03f);
+    kv_src[5] = NAN;
+    CHECK("int8 KV pack rejects NaN", q3f_pack_int8_vec(kv_src, Q3F_MAX_KV_DIM, kv_dst) == Q3M_E_FORMAT);
+    for (uint32_t p = 3; p <= 4; ++p) {
+        for (unsigned i = 0; i < 128; ++i) vector[i] = i < 64 ? 1.0f : 0.0f;
+        q3f_rope_head(vector, 128, p, 1000000.0f);
+        accurate = 1;
+        for (unsigned i = 0; i < 64; ++i) {
+            float angle = (float)p / powf(1000000.0f, (float)i / 64.0f);
+            if (fabsf(vector[i] - cosf(angle)) > 5e-7f ||
+                fabsf(vector[i+64] - sinf(angle)) > 5e-7f) accurate = 0;
+        }
+        CHECK("position-3/4 RoPE matches libm across 64 frequencies", accurate);
+    }
 #endif
     test_synthetic(a, 2);
     test_synthetic(a, 3);
@@ -317,11 +347,12 @@ int main(int argc, char **argv)
             gen[0] = next;
             uint64_t td0 = now_ns();
             int gcount = 1;
-            for (int step = 1; step < 4 && (unsigned)(plen + step - 1) < Q3F_MAX_CTX; ++step) {
+            for (int step = 1; step < 5 && (unsigned)(plen + step - 1) < Q3F_MAX_CTX; ++step) {
                 rc = q3f_forward_token(a, file_rd, &fc, gen[step - 1], (uint32_t)(plen + step - 1), &next);
                 CHECK("decode token ok", rc == Q3M_OK);
                 if (step == 1) printf("qwen3_full: second token=%u logit=%.9g\n", next, (double)a->last_logit);
                 if (step == 2) printf("qwen3_full: third token=%u logit=%.9g\n", next, (double)a->last_logit);
+                printf("qwen3_full: step=%d token=%u logit=%.9g\n", step, next, (double)a->last_logit);
                 gen[gcount++] = next;
             }
             uint64_t td1 = now_ns();

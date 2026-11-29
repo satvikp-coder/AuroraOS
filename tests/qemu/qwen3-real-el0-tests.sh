@@ -3,7 +3,7 @@
 set -eu
 usage()
 {
-    echo "usage: $0 [--neon] [--two-position | --three-position | --prompt TEXT EXPECTED_ID EXPECTED_ID] MODEL [tokenizer.json]" >&2
+    echo "usage: $0 [--neon] [--two-position | --three-position | --gen5 | --prompt TEXT EXPECTED_ID EXPECTED_ID] MODEL [tokenizer.json]" >&2
     exit 2
 }
 neon=0
@@ -13,6 +13,7 @@ prompt=
 case "${1-}" in
     --two-position) profile=Q3F_TWO_POSITION; shift ;;
     --three-position) profile=Q3F_THREE_POSITION; shift ;;
+    --gen5) profile=Q3F_GEN5; shift ;;
     --prompt)
         [ "$#" -eq 6 ] && [ -n "$2" ] || usage
         profile=Q3F_TWO_POSITION
@@ -64,6 +65,7 @@ cc -O2 -I tests/tools/shim -I kernel/include -o "$work/mkafs" tests/tools/mkafs.
 cc -O2 -I kernel/include -o "$work/mkmodel" tests/tools/mkmodel.c kernel/fs/modelstore.c kernel/crypto/sha256.c
 set --
 if [ "$profile" = Q3F_THREE_POSITION ]; then set -- -DQ3F_THREE_POSITION; fi
+if [ "$profile" = Q3F_GEN5 ]; then set -- -DQ3F_GEN5; fi
 cc -O2 "$@" -I kernel/include -o "$work/host" tests/kernel-host/qwen3_full_test.c -lm
 
 if [ -n "$prompt" ]; then
@@ -136,7 +138,7 @@ print(f"Selected-token logit: host {host:.8g}, EL0 {guest:.8g}, absolute differe
 if not math.isclose(host, guest, rel_tol=1e-4, abs_tol=1e-4):
     raise SystemExit("EL0 logit differs from the host runtime")
 positions = {"Q3F_SINGLE_POSITION": (), "prefill": (), "Q3F_TWO_POSITION": ("second",),
-             "Q3F_THREE_POSITION": ("second", "third")}
+             "Q3F_THREE_POSITION": ("second", "third"), "Q3F_GEN5": ("second", "third")}
 for label in positions[sys.argv[3]]:
     host_result = re.search(rf"{label} token=(\d+) logit=(\S+)", Path(sys.argv[1]).read_text())
     serial = Path(sys.argv[2]).read_text()
@@ -145,8 +147,10 @@ for label in positions[sys.argv[3]]:
     if not (host_result and guest_token and guest_bits):
         raise SystemExit("missing later-position results")
     guest_logit, = struct.unpack("<f", struct.pack("<I", int(guest_bits[1])))
+    tol_rel = 5e-4 if sys.argv[3] == "Q3F_GEN5" else 1e-4
+    tol_abs = 5e-3 if sys.argv[3] == "Q3F_GEN5" else 1e-4
     if guest_token[1] != host_result[1] or not math.isclose(
-            guest_logit, float(host_result[2]), rel_tol=1e-4, abs_tol=1e-4):
+            guest_logit, float(host_result[2]), rel_tol=tol_rel, abs_tol=tol_abs):
         raise SystemExit(f"{label} position differs: host {host_result.groups()}, EL0 {guest_token[1]}, {guest_logit}")
     print(f"{label} position matched: token {guest_token[1]}, selected logit {guest_logit:.8g}")
 PY_LOGIT
@@ -164,8 +168,12 @@ if sys.argv[4] != "Q3F_SINGLE_POSITION":
     host = Path(sys.argv[5]).read_text()
     tokens.append(int(re.search(r"second token=(\d+)", host).group(1)))
 count, = struct.unpack_from("<I", table, 8)
-if sys.argv[4] == "Q3F_THREE_POSITION":
+if sys.argv[4] in ("Q3F_THREE_POSITION", "Q3F_GEN5"):
     tokens.append(int(re.search(r"third token=(\d+)", host).group(1)))
+if sys.argv[4] == "Q3F_GEN5":
+    for step in (3, 4):
+        m = re.search(rf"step={step} token=(\d+)", host)
+        if m: tokens.append(int(m.group(1)))
 pool = 12 + 4 * (count + 1)
 seen = re.findall(
     r"qwen-real: piece token (\d+)\n.*?qwen-real: piece bytes (\d+)\n"

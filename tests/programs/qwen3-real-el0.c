@@ -27,7 +27,10 @@ static int cancelled;
 static uint64_t io_ticks, io_calls, io_bytes;
 static uint8_t *io_cache;
 static uint64_t io_cache_obj = UINT64_MAX, io_cache_off, io_cache_len;
-#define IO_CACHE_BYTES 65536u
+#define IO_CACHE_BYTES 49152u
+_Static_assert(((sizeof(struct q3f_arena) + USER_PAGE_BYTES - 1u) / USER_PAGE_BYTES) +
+               (IO_CACHE_BYTES / USER_PAGE_BYTES) <= USER_HEAP_MAX_PAGES,
+               "arena plus 48 KiB io_cache fits the ordinary EL0 heap");
 
 static void copy_bytes(uint8_t *dst, const uint8_t *src, uint64_t n)
 {
@@ -149,18 +152,14 @@ void __attribute__((section(".text._start"))) _start(u64 mode)
     struct model_info info;
     i64 rc = sc(SYS_MODEL, MODEL_INFO, 0, (i64)&info, 0, 0);
     if (rc != 0) quit(4);
-    i64 cache_va = sc(SYS_MEM, 10, (1ULL << 48) | IO_CACHE_BYTES, 0, 0, 0);
-    if (cache_va <= 0) {
-        say("qwen-real: no memory for io cache");
-        quit(3);
-    }
-    io_cache = (uint8_t *)(uintptr_t)cache_va;
-    const uint64_t pages = (sizeof(struct q3f_arena) + USER_PAGE_BYTES - 1u) / USER_PAGE_BYTES;
+    const uint64_t arena_pages = (sizeof(struct q3f_arena) + USER_PAGE_BYTES - 1u) / USER_PAGE_BYTES;
+    const uint64_t pages = arena_pages + (IO_CACHE_BYTES / USER_PAGE_BYTES);
     if (sc(SYS_MEM, MEM_GROW, (i64)pages, 0, 0, 0) != (i64)pages) {
         say("qwen-real: no memory for model arena");
         quit(3);
     }
     struct q3f_arena *arena = (void *)USER_HEAP_VA;
+    io_cache = (uint8_t *)(USER_HEAP_VA + arena_pages * USER_PAGE_BYTES);
     sayn("qwen-real: arena bytes ", sizeof(*arena));
     uint32_t next = 0;
     int result = q3f_load_index(arena, model_read, &object, info.size);
@@ -215,7 +214,38 @@ void __attribute__((section(".text._start"))) _start(u64 mode)
         result = verify_piece(next, arena->read_buf, sizeof(arena->read_buf));
 #endif
     union { float value; uint32_t bits; } logit = { .value = arena->last_logit };
-#if defined(Q3F_TWO_POSITION) || defined(Q3F_THREE_POSITION)
+#ifdef Q3F_GEN5
+    if (result == Q3M_OK) {
+        uint32_t cur = next;
+        for (uint32_t step = 1; step < Q3F_MAX_CTX; ++step) {
+            if (cur == 151643u || cur == 151645u) break;
+            uint32_t out_tok = 0;
+            u64 s0 = (u64)sc(SYS_TICKS, 0, 0, 0, 0, 0);
+            result = q3f_forward_token(arena, model_read, &object, cur, step, &out_tok);
+            sayn("qwen-real: step elapsed ticks ", (u64)sc(SYS_TICKS, 0, 0, 0, 0, 0) - s0);
+            if (result != Q3M_OK) break;
+            union { float value; uint32_t bits; } score = { .value = arena->last_logit };
+            if (step == 1u) {
+                sayn("qwen-real: second token ", out_tok);
+                sayn("qwen-real: second logit bits ", score.bits);
+            } else if (step == 2u) {
+                sayn("qwen-real: third token ", out_tok);
+                sayn("qwen-real: third logit bits ", score.bits);
+            }
+            sayn("qwen-real: gen step ", step);
+            sayn("qwen-real: gen token ", out_tok);
+            sayn("qwen-real: gen logit bits ", score.bits);
+#ifdef Q3F_CHECK_PIECES
+            result = verify_piece(out_tok, arena->read_buf, sizeof(arena->read_buf));
+            if (result != Q3M_OK) break;
+#endif
+            cur = out_tok;
+        }
+    }
+    while (allocated) {
+        if (sc(SYS_MEM, 11, (i64)arena->history[--allocated], 0, 0, 0) != 0) quit(3);
+    }
+#elif defined(Q3F_TWO_POSITION) || defined(Q3F_THREE_POSITION)
 #ifndef Q3F_CHECK_PROMPT
     uint32_t second = 0;
     if (result == Q3M_OK) {
@@ -251,7 +281,6 @@ void __attribute__((section(".text._start"))) _start(u64 mode)
         if (sc(SYS_MEM, 11, (i64)arena->history[--allocated], 0, 0, 0) != 0) quit(3);
     }
 #endif
-    if (io_cache && sc(SYS_MEM, 11, (i64)io_cache, 0, 0, 0) != 0) quit(3);
     if (sc(SYS_MEM, MEM_SHRINK, (i64)pages, 0, 0, 0) != 0) quit(3);
 #ifdef Q3F_CANCEL_TEST
     if (cancelled && result == Q3M_E_READ && next == UINT32_MAX && logit.value == -99.0f) {
