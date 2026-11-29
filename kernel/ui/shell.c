@@ -1786,6 +1786,22 @@ int shell_go(struct shell *sh, uint32_t screen)
     return 1;
 }
 
+int shell_search_app(struct shell *sh, uint32_t app)
+{
+    for (size_t i = 0; i < NITEMS; ++i) {
+        if (DEST[i].kind != D_APP || DEST[i].arg != app || !dest_ok(sh, i)) continue;
+        shell_go(sh, SCR_INDEX);
+        scpy(sh->query, sizeof sh->query, ITEMS[i].label);
+        sh->qlen = 0;
+        while (sh->query[sh->qlen]) sh->qlen++;
+        index_refresh(sh);
+        build(sh);
+        sh->dirty = 1;
+        return 1;
+    }
+    return 0;
+}
+
 int shell_back(struct shell *sh)
 {
     if (!sh->hist_n) return 0;

@@ -206,6 +206,52 @@ static int open_app(const struct toks *tk, int lo, int hi, const struct aura_cap
     return 1;
 }
 
+static const char *const APP_SEARCH_PREVIEW[APP_COUNT] = {
+    [APP_CALCULATOR] = "Find Calculator",
+    [APP_NOTES] = "Find Notes",
+    [APP_FILES] = "Find Files",
+    [APP_CLOCK] = "Find Clock app",
+};
+
+static int app_available(uint8_t id, const struct aura_caps *caps)
+{
+    return (id == APP_CALCULATOR && caps->calculator) || (id == APP_NOTES && caps->notes) ||
+           (id == APP_FILES && caps->files) || (id == APP_CLOCK && caps->clock_app);
+}
+
+static int search_app(const struct toks *tk, int lo, int hi, const struct aura_caps *caps,
+                      struct aura_intent *o)
+{
+    static const char *const verbs[] = { "find", "search for", 0 };
+    int n = first_of(tk, lo, hi, verbs);
+    if (!n) return 0;
+    int p = lo + n;
+    if (p < hi && eq(tk->t[p], "the")) p++;
+    if (p == hi) {
+        fin(o, AK_CLARIFY, AS_CLARIFY, AR_MISSING_ARG, 0, 0, AA_NONE, 0, "Find which app?");
+        return 1;
+    }
+    const char *target = tk->t[p++];
+    if (p < hi && eq(tk->t[p], "app")) p++;
+    if (p != hi) return 0;
+    uint8_t id;
+    if (eq(target, "notes")) id = APP_NOTES;
+    else if (eq(target, "clock")) id = APP_CLOCK;
+    else if (eq(target, "calc") || eq(target, "calculator")) id = APP_CALCULATOR;
+    else if (eq(target, "files")) id = APP_FILES;
+    else return 0;
+    if (app_available(id, caps)) {
+        fin(o, AK_SEARCH_APP, AS_ACTIONABLE, AR_NONE, 0, id, AA_NONE, 0, APP_SEARCH_PREVIEW[id]);
+    } else if (id == APP_NOTES) {
+        fin(o, AK_UNSUPPORTED, AS_UNSUPPORTED, AR_NO_NOTES, 0, 0, AA_NONE, 0, "Unsupported: no Notes app");
+    } else {
+        fin(o, AK_UNSUPPORTED, AS_UNSUPPORTED, AR_NO_APP, 0, 0, AA_NONE, 0,
+            id == APP_CALCULATOR ? "Unsupported: no Calculator" :
+            id == APP_FILES ? "Unsupported: no Files" : "Unsupported: no Clock app");
+    }
+    return 1;
+}
+
 static int number(const char *w, int *out);
 /* ---- timer commands (only when the platform has a timer service). The unit is mandatory; the duration is validated, never clamped. ---- */
 static int unit_secs(const char *w)
@@ -423,6 +469,7 @@ int aura_parse(const char *text, size_t len, const struct aura_caps *caps_in, st
     if (timer_cmd(&tk, lo, hi, caps, o)) return o->status;
     if (open_screen(&tk, lo, hi, caps, o)) return o->status;
     if (open_app(&tk, lo, hi, caps, o)) return o->status;
+    if (search_app(&tk, lo, hi, caps, o)) return o->status;
     if (select_space(&tk, lo, hi, o)) return o->status;
     if (theme(&tk, lo, hi, o)) return o->status;
     if (text_size(&tk, lo, hi, o)) return o->status;
@@ -447,6 +494,10 @@ int aura_validate(const struct aura_intent *x, const struct aura_caps *caps_in)
     for (int i = 0; x->preview[i]; i++) if ((unsigned char)x->preview[i] < 0x20 || (unsigned char)x->preview[i] > 0x7e) return 0;
     char want[AURA_PREVIEW_MAX];
     switch (x->kind) {
+    case AK_SEARCH_APP:
+        return app_available(x->target, caps) && x->status == AS_ACTIONABLE && x->reason == AR_NONE &&
+               x->risk == 0 && x->arg_kind == AA_NONE && x->arg == 0 &&
+               str_eq_n(x->preview, APP_SEARCH_PREVIEW[x->target]);
     case AK_OPEN_APP:
         return ((x->target == APP_CALCULATOR && caps->calculator) || (x->target == APP_NOTES && caps->notes) ||
                 (x->target == APP_FILES && caps->files) || (x->target == APP_CLOCK && caps->clock_app)) &&
@@ -512,7 +563,7 @@ int aura_validate(const struct aura_intent *x, const struct aura_caps *caps_in)
         case AR_EMPTY: return str_eq_n(x->preview, "Say or type a command");
         case AR_MULTIPLE: return str_eq_n(x->preview, "One command at a time");
         case AR_AMBIGUOUS: return str_eq_n(x->preview, "Which one do you mean?");
-        case AR_MISSING_ARG: return str_eq_n(x->preview, "Open what?") || str_eq_n(x->preview, "That command needs a value") || (caps->timer && str_eq_n(x->preview, "How long? Say minutes or seconds."));
+        case AR_MISSING_ARG: return str_eq_n(x->preview, "Open what?") || str_eq_n(x->preview, "Find which app?") || str_eq_n(x->preview, "That command needs a value") || (caps->timer && str_eq_n(x->preview, "How long? Say minutes or seconds."));
         default: return 0;
         }
     case AK_UNKNOWN:
@@ -525,7 +576,7 @@ int aura_validate(const struct aura_intent *x, const struct aura_caps *caps_in)
     }
 }
 
-static const char *const KN[AK_COUNT] = { "none", "open_screen", "select_space", "set_setting", "unsupported", "destructive", "clarify", "unknown", "refused", "timer", "open_app" };
+static const char *const KN[AK_COUNT] = { "none", "open_screen", "select_space", "set_setting", "unsupported", "destructive", "clarify", "unknown", "refused", "timer", "open_app", "search_app" };
 static const char *const SN[AS_COUNT] = { "actionable", "needs_approval", "unsupported", "clarify", "rejected" };
 static const char *const RN[AR_COUNT] = { "none", "empty", "too_long", "bad_encoding", "injection", "multiple", "ambiguous", "missing_arg", "range", "not_understood", "no_timer", "no_hardware", "no_notes", "no_messaging", "no_pages", "needs_broker", "no_app" };
 const char *aura_kind_name(uint8_t k) { return k < AK_COUNT ? KN[k] : "?"; }
