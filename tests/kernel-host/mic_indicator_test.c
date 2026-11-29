@@ -19,6 +19,9 @@ int main(void)
     /* Bad args */
     CHECK("null indicator rejected", mic_ind_begin(0, MIC_ACTOR_COMPOSITOR, 100, 1, 1) == MIC_E_ARG);
     CHECK("principal 0 rejected", mic_ind_begin(&m, MIC_ACTOR_COMPOSITOR, 0, 1, 1) == MIC_E_ARG);
+    CHECK("wrong shell generation rejected", mic_ind_begin(&m, MIC_ACTOR_COMPOSITOR, PRINCIPAL_SHELL, 0, 2) == MIC_E_ARG);
+    CHECK("kernel shell identity can display fixture indicator", mic_ind_begin(&m, MIC_ACTOR_COMPOSITOR, PRINCIPAL_SHELL, 0, 1) == MIC_OK);
+    CHECK("kernel shell indicator clears", mic_ind_stop(&m, MIC_ACTOR_COMPOSITOR) == MIC_OK);
     CHECK("pid 0 rejected", mic_ind_begin(&m, MIC_ACTOR_COMPOSITOR, 100, 0, 1) == MIC_E_ARG);
     CHECK("gen 0 rejected", mic_ind_begin(&m, MIC_ACTOR_COMPOSITOR, 100, 1, 0) == MIC_E_ARG);
 

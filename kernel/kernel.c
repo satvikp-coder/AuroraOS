@@ -46,6 +46,9 @@ const struct fdt_info *boot_fdt_info(void) { return &boot_info; }
 #define AURORA_SHELL_BUILD 0
 #endif
 extern void shell_boot_draw(void);
+#ifdef AURORA_SND_RX_TEST
+extern int shell_present_capture_probe(int listening);
+#endif
 extern void shell_loop(struct input_state *in);
 static struct input_state g_input __attribute__((unused));   /* only the real kernel (AURORA_SHELL_BUILD) and the plain probe use it */
 
@@ -205,7 +208,7 @@ void kernel_main(uint64_t dtb)
         console_puts("sound playback self-test passed\n");
 #endif
 #ifdef AURORA_SND_RX_TEST
-        int capture = vsnd_capture_selftest();
+        int capture = vsnd_capture_selftest(shell_present_capture_probe);
         if (capture != 0) {
             console_puts("sound capture SELFTEST FAILED: ");
             console_hex((uint64_t)(int64_t)capture);

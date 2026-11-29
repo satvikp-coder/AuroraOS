@@ -674,7 +674,7 @@ static int capture_command(size_t request)
     return rc;
 }
 
-static int capture_probe(void)
+static int capture_probe(int (*present_indicator)(int listening))
 {
     if (!vsnd_check_audio_cap(proc_current_principal_or(PRINCIPAL_SHELL), AUDIO_CAP_RECORD)) return VSND_EPERM;
     if (!live) return SND_ENODEV;
@@ -701,12 +701,15 @@ static int capture_probe(void)
         pmm_free_page(page);
         return SND_EPROTO;
     }
+    int indicated = 0;
     uint8_t *req = (uint8_t *)(ctrl_page + OFF_REQ);
     rc = capture_command(vsnd_enc_pcm_set_params(req, VSND_SETP_SIZE, &params, &info[stream], cfg.streams));
     if (rc != SND_OK) goto fail;
     rc = capture_command(vsnd_enc_pcm_hdr(req, VSND_PCM_HDR_SIZE, VIRTIO_SND_R_PCM_PREPARE, stream, cfg.streams));
     if (rc != SND_OK) goto fail;
 
+    if (!present_indicator || !present_indicator(1)) { rc = SND_EPROTO; goto fail; }
+    indicated = 1;
     /* Keep multiple periods resident so the host callback can fill another
      * period while the guest processes and replenishes a completed chain. */
     for (unsigned i = 0; i < RX_SLOTS; i++) {
@@ -733,9 +736,8 @@ static int capture_probe(void)
         int16_t samples[RX_PERIOD / 2u];
         uint64_t t0 = timer_count();
         for (;;) {
-            int ready;
-            int result = capture_rx_poll(&probe_rx, owner, handle, samples, RX_PERIOD / 2u, &id, &ready);
-            if (result == CAP_OK && ready) break;
+            int result = capture_rx_stage(&probe_rx, owner, handle);
+            if (result == CAP_OK && probe_rx.staged_ready) break;
             if (result != CAP_OK || (rd(VIO_R_STATUS) & (VIO_ST_NEEDS_RESET | VIO_ST_FAILED))) {
                 rc = SND_EPROTO;
                 goto fail;
@@ -748,6 +750,10 @@ static int capture_probe(void)
                 rc = SND_ETIMEOUT;
                 goto fail;
             }
+        }
+        if (capture_rx_take(&probe_rx, owner, handle, samples, RX_PERIOD / 2u, &id) != CAP_OK) {
+            rc = SND_EPROTO;
+            goto fail;
         }
         uintptr_t slot = page + (id / 2u) * RX_SLOT_BYTES;
         for (unsigned i = 0; i < RX_PERIOD / 2u; i++) {
@@ -784,6 +790,7 @@ static int capture_probe(void)
         vsnd_capture_release(handle, owner) != CAP_OK) { rc = SND_EPROTO; goto fail; }
     probe_rx = (struct capture_rx){0};
     pmm_free_page(page);
+    if (!present_indicator(0)) return SND_EPROTO;
     console_puts("sound capture revoked and drained periods="); console_dec(pending); console_puts("\n");
     console_puts("sound capture signed range magnitude -"); console_dec((unsigned)-low);
     console_puts(" to "); console_dec((unsigned)high);
@@ -795,6 +802,7 @@ fail:
     /* A published RX descriptor may be visible even before its notification.
      * Reset and confirm that DMA has stopped before freeing any of its memory. */
     if (release_pcm_page(page, 1)) {
+        if (indicated) (void)present_indicator(0);
         struct cap_session *session = cap_table_session(&capture_sessions, handle);
         if (session) {
             cap_revoke(session);
@@ -805,13 +813,13 @@ fail:
     return rc;
 }
 
-int vsnd_capture_selftest(void)
+int vsnd_capture_selftest(int (*present_indicator)(int listening))
 {
-    if (capture_probe() != VSND_EPERM) return SND_EPROTO;
+    if (capture_probe(present_indicator) != VSND_EPERM) return SND_EPROTO;
     if (vsnd_grant_audio(PRINCIPAL_SHELL, AUDIO_CAP_RECORD) != 0) return VSND_EPERM;
-    int rc = capture_probe();
+    int rc = capture_probe(present_indicator);
     (void)vsnd_revoke_audio(PRINCIPAL_SHELL);
-    if (capture_probe() != VSND_EPERM) return SND_EPROTO;
+    if (capture_probe(present_indicator) != VSND_EPERM) return SND_EPROTO;
     return rc;
 }
 #endif

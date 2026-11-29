@@ -10,6 +10,7 @@
 #define AURORA_MIC_INDICATOR_H
 
 #include <stdint.h>
+#include <principal.h>
 
 enum mic_ind_state {
     MIC_IND_OFF = 0,
@@ -57,7 +58,9 @@ static inline int mic_ind_begin(struct mic_indicator *m,
                                 uint32_t pid,
                                 uint64_t gen)
 {
-    if (!m || principal == 0 || principal == 0xFFFFFFFFu || pid == 0 || gen == 0) return MIC_E_ARG;
+    if (!m || principal == 0 || principal == 0xFFFFFFFFu || gen == 0) return MIC_E_ARG;
+    if ((pid == 0 || principal == PRINCIPAL_SHELL) &&
+        !(pid == 0 && principal == PRINCIPAL_SHELL && gen == 1)) return MIC_E_ARG;
     if (actor != MIC_ACTOR_COMPOSITOR) {
         m->denied_spoofs++;
         return MIC_E_ACTOR;

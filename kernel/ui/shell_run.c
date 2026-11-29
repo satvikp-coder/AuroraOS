@@ -265,6 +265,23 @@ static void present(void)
     if (s && shell_draw(&SH, s) == GFX_OK) gfx_present(0);
 }
 
+#ifdef AURORA_SND_RX_TEST
+int shell_present_capture_probe(int listening)
+{
+    const struct gfx_surface *surface = gfx_get_surface();
+    if (!up || !surface) return 0;
+    int rc = listening ? shell_mic_begin(&SH, PRINCIPAL_SHELL, 0, 1) : shell_mic_stop(&SH);
+    if (rc != MIC_OK) return 0;
+    if (shell_draw(&SH, surface) != GFX_OK || (shell_find(&SH, 0xF611u) >= 0) != listening) {
+        if (listening) (void)shell_mic_stop(&SH);
+        return 0;
+    }
+    gfx_present(NULL);
+    console_puts(listening ? "sound capture indicator presented\n" : "sound capture indicator cleared\n");
+    return 1;
+}
+#endif
+
 void shell_boot_draw(void)
 {
     const struct gfx_surface *s = gfx_get_surface();
