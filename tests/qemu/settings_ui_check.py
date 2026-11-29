@@ -102,10 +102,37 @@ def main():
         s0 = shot("ro")
         check("SCREEN: nothing changed on screen after the failed save (still the 100 percent reference layout)", px(s0, 262 + 20, 664 + 10) == (255, 255, 255))
     elif sc == "corrupt":
-        check("a destroyed filesystem: the shell runs with no store, honestly", "shell: settings store=none" in log() and (appearance() or "").startswith("100"))
-        check("Settings opens", open_settings())
-        l = act(201)
-        check("changes are session-only (msg 3): %s" % l, l is not None and "msg=3 text=125" in l)
+        boot = log().split("shell: ready keyboards=", 1)[0]
+        check("destroyed filesystem leaves no Settings store and defaults to 100 percent",
+              "shell: settings store=none" in boot and (appearance() or "").startswith("100"))
+        check("PIN storage failure locks before input is accepted",
+              "shell: PIN storage unreadable; locked" in boot)
+
+        def recovery_frame(name):
+            img = shot(name)
+            return img[:2] == (1024, 768) and px(img, 30, 350) == (0x52, 0x5A, 0x66) and px(img, 680, 116) == (255, 255, 255)
+
+        check("SCREEN: recovery dialog and full-screen scrim are drawn",
+              wait_for(lambda: recovery_frame("locked")))
+        for k in ("tab", "ret", "esc", "4", "0", "6", "2", "ret"):
+            tap(k); time.sleep(0.15)
+
+        # The default Home Settings tile runs from (544, 420) to (960, 476),
+        # behind the recovery scrim. Try the pointer as well as the keyboard.
+        target = ((750 * 32767) // 1023, (448 * 32767) // 767)
+        q.cmd("input-send-event", events=[
+            {"type": "abs", "data": {"axis": axis, "value": value}}
+            for axis, value in zip(("x", "y"), target)
+        ])
+        time.sleep(0.35)
+        q.cmd("input-send-event", events=[
+            {"type": "btn", "data": {"down": down, "button": "left"}} for down in (True, False)
+        ])
+        time.sleep(0.5)
+        check("keyboard and pointer input cannot open Settings or change text size",
+              (last("shell: screen=") or "Home").startswith("Home") and not setting_lines() and
+              (appearance() or "").startswith("100"))
+        check("SCREEN: recovery stays locked after both inputs", recovery_frame("still_locked"))
     check("no panic or failed self-test at the end", "KERNEL PANIC" not in log() and "SELFTEST FAILED" not in log())
     print("settings_ui_check %s: %d passed, %d failed" % (tag.strip(), passed, failed))
     return 1 if failed else 0

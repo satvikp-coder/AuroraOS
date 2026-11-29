@@ -1423,6 +1423,14 @@ static void pin_lock_scaled(struct shell *sh, const struct geo *g)
     struct ui_widget *t = add(sh, x + 16, iy, iw, th, 0, UI_LAYER_MODAL, UI_LABEL, "AuroraOS Locked", P->surface, 0xF702u, SOLID);
     if (t) { t->font_size = f18.size; t->mag = f18.mag; t->bold = 1; t->ink = P->ink; }
     iy += th + 8;
+    if (sh->pin.state == PIN_STATE_UNAVAILABLE) {
+        int32_t mh = lh_of(f14, 0) + 4;
+        struct ui_widget *msg = add(sh, x + 16, iy, iw, mh, 0, UI_LAYER_MODAL, UI_LABEL,
+                                    sh->pin_msg, P->surface, 0xF704u, SOLID);
+        if (msg) { msg->font_size = f14.size; msg->mag = f14.mag; msg->ink = P->ink; }
+        if (d) d->c.h = iy + mh + 16 - y;
+        return;
+    }
     for (uint8_t i = 0; i < sh->pin_len && i < PIN_MAX_LEN; i++) sh->pin_dots[i] = '*';
     sh->pin_dots[sh->pin_len <= PIN_MAX_LEN ? sh->pin_len : PIN_MAX_LEN] = 0;
     const char *dots = sh->pin_len ? sh->pin_dots : "(enter 4-8 digit PIN)";
@@ -1598,7 +1606,24 @@ void shell_init(struct shell *sh, uint32_t width, uint32_t height)
 
 int shell_is_locked(const struct shell *sh)
 {
-    return sh && (sh->pin.state == PIN_STATE_LOCKED || sh->pin.state == PIN_STATE_LOCKOUT);
+    return sh && (sh->pin.state == PIN_STATE_LOCKED || sh->pin.state == PIN_STATE_LOCKOUT ||
+                  sh->pin.state == PIN_STATE_UNAVAILABLE);
+}
+
+void shell_pin_boot(struct shell *sh, const struct pin_lock *restored)
+{
+    if (!sh || sh->pin.state != PIN_STATE_UNSET) return;
+    if (restored && (restored->state == PIN_STATE_LOCKED || restored->state == PIN_STATE_LOCKOUT)) {
+        sh->pin = *restored;
+        scpy(sh->pin_msg, sizeof sh->pin_msg,
+             sh->pin.state == PIN_STATE_LOCKOUT ? "Too many attempts; locked out" : "Enter PIN to unlock");
+    } else {
+        sh->pin.state = PIN_STATE_UNAVAILABLE;
+        scpy(sh->pin_msg, sizeof sh->pin_msg, "PIN data unavailable");
+    }
+    build(sh);
+    ui_modal_push(&sh->fx, UI_LAYER_MODAL);
+    sh->dirty = 1;
 }
 
 int shell_pin_set(struct shell *sh, const uint8_t salt[PIN_SALT_LEN], const char *digits, size_t len)
@@ -1934,6 +1959,10 @@ static void pin_submit(struct shell *sh)
 static int pin_input(struct shell *sh, const struct input_event *e)
 {
     if (!shell_is_locked(sh)) return 0;
+    if (sh->pin.state == PIN_STATE_UNAVAILABLE) {
+        if (e->kind == IN_PTR_MOVE) shell_set_pointer(sh, e->x, e->y);
+        return 1;
+    }
     if (e->kind == IN_TEXT) {
         if (e->ch >= '0' && e->ch <= '9' && sh->pin_len < PIN_MAX_LEN) {
             sh->pin_buf[sh->pin_len++] = (char)e->ch;

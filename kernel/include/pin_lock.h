@@ -27,7 +27,8 @@ enum pin_state {
     PIN_STATE_UNSET = 0,
     PIN_STATE_LOCKED,
     PIN_STATE_UNLOCKED,
-    PIN_STATE_LOCKOUT
+    PIN_STATE_LOCKOUT,
+    PIN_STATE_UNAVAILABLE
 };
 
 enum pin_err {
@@ -110,7 +111,7 @@ static inline void pin_tick(struct pin_lock *pl, uint64_t now_ms)
 static inline int pin_lock_now(struct pin_lock *pl)
 {
     if (!pl) return PIN_E_ARG;
-    if (pl->state == PIN_STATE_UNSET) return PIN_E_STATE;
+    if (pl->state == PIN_STATE_UNSET || pl->state == PIN_STATE_UNAVAILABLE) return PIN_E_STATE;
     if (pl->state == PIN_STATE_UNLOCKED) pl->state = PIN_STATE_LOCKED;
     return PIN_OK;
 }
@@ -121,7 +122,7 @@ static inline int pin_unlock(struct pin_lock *pl,
                              size_t len)
 {
     if (!pl || !digits) return PIN_E_ARG;
-    if (pl->state == PIN_STATE_UNSET) return PIN_E_STATE;
+    if (pl->state == PIN_STATE_UNSET || pl->state == PIN_STATE_UNAVAILABLE) return PIN_E_STATE;
     pin_tick(pl, now_ms);
     if (pl->state == PIN_STATE_LOCKOUT) return PIN_E_LOCKOUT;
     if (!pin_valid_digits(digits, len)) return PIN_E_FORMAT;
@@ -191,7 +192,7 @@ static inline uint32_t pin_get_le32(const uint8_t *p)
 static inline int pin_export(const struct pin_lock *pl, uint8_t out[PIN_REC_BYTES])
 {
     if (!pl || !out) return PIN_E_ARG;
-    if (pl->state == PIN_STATE_UNSET) return PIN_E_STATE;
+    if (pl->state == PIN_STATE_UNSET || pl->state == PIN_STATE_UNAVAILABLE) return PIN_E_STATE;
 
     out[0] = 'A'; out[1] = 'P'; out[2] = 'I'; out[3] = 'N';
     pin_put_le32(out + 4, 1u);

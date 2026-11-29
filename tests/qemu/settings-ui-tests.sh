@@ -5,7 +5,7 @@
 #            the system-permission setting (Aura mode);
 #   reload   a NEW QEMU process on the same disk: the saved text size is applied at boot; Reset is saved;
 #   readonly the same disk attached read-only: the save fails honestly and nothing changes;
-#   corrupt  the filesystem metadata destroyed: no store, session-only, no crash.
+#   corrupt  destroyed filesystem metadata prevents credential loading, so recovery locks before Settings accepts input.
 # Disposable images under build/settings-ui-tests/. QEMU is started and stopped only by this script, by PID. TCG only.
 # Usage: ./tests/qemu/settings-ui-tests.sh
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
