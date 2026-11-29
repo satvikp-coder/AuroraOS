@@ -1,7 +1,9 @@
 #include "common.h"
 #include <uvlayout.h>
 #include <qwen3_full.h>
+#include <qwen3_pieces.h>
 
+#define SYS_TICKS 5
 #define SYS_MEM 10
 #define SYS_MODEL 11
 #define MEM_GROW 1
@@ -17,7 +19,27 @@ static int64_t model_read(void *ctx, uint64_t off, uint8_t *buf, uint64_t len)
 }
 
 _Static_assert(sizeof(struct q3f_arena) <= USER_HEAP_MAX_PAGES * USER_PAGE_BYTES,
-               "single-position arena fits the ordinary EL0 heap");
+               "compact arena fits the ordinary EL0 heap");
+
+#ifdef Q3F_CHECK_PIECES
+static int verify_piece(uint32_t token, uint8_t *piece, size_t capacity)
+{
+    uint64_t object = 1;
+    struct model_info info;
+    if (sc(SYS_MODEL, MODEL_INFO, (i64)object, (i64)&info, 0, 0) != 0)
+        return Q3M_E_NOENT;
+    int special = 0;
+    int count = q3p_read_piece(model_read, &object, info.size, token, piece, capacity, &special);
+    if (count < 0) return count;
+    uint32_t hash = UINT32_C(2166136261);
+    for (int i = 0; i < count; ++i) hash = (hash ^ piece[i]) * UINT32_C(16777619);
+    sayn("qwen-real: piece token ", token);
+    sayn("qwen-real: piece bytes ", (uint64_t)count);
+    sayn("qwen-real: piece special ", (uint64_t)special);
+    sayn("qwen-real: piece hash ", hash);
+    return Q3M_OK;
+}
+#endif
 
 void __attribute__((section(".text._start"))) _start(u64 mode)
 {
@@ -36,14 +58,50 @@ void __attribute__((section(".text._start"))) _start(u64 mode)
     uint32_t next = 0;
     int result = q3f_load_index(arena, model_read, &object, info.size);
     if (result == Q3M_OK && (arena->hdr.num_layers != 28 || arena->hdr.hidden_dim != 1024 ||
-                            arena->hdr.vocab_size != 151936 || arena->hdr.num_heads != 16 ||
+                            arena->hdr.intermediate_dim != 3072 || arena->hdr.vocab_size != 151936 ||
+                            arena->hdr.num_heads != 16 ||
                             arena->hdr.num_kv_heads != 8 || arena->hdr.head_dim != 128))
         result = Q3M_E_DIMS;
+#ifdef Q3F_TWO_POSITION
+    unsigned allocated = 0;
+    while (result == Q3M_OK && allocated < 4) {
+        /* BOUNDED_ALLOC encodes VMM_ATTR_NORMAL_RW (1) above the byte count. */
+        i64 va = sc(SYS_MEM, 10, (1ULL << 48) | Q3F_HISTORY_SLAB_BYTES, 0, 0, 0);
+        if (va <= 0) result = Q3M_E_BOUNDS;
+        else arena->history[allocated++] = (float *)(uintptr_t)va;
+    }
+#endif
     if (result == Q3M_OK) {
         say("qwen-real: verified 28-layer model index");
+        u64 start = (u64)sc(SYS_TICKS, 0, 0, 0, 0, 0);
         result = q3f_forward_token(arena, model_read, &object, 151643, 0, &next);
+        sayn("qwen-real: first elapsed ticks ", (u64)sc(SYS_TICKS, 0, 0, 0, 0, 0) - start);
     }
+#ifdef Q3F_CHECK_PIECES
+    if (result == Q3M_OK)
+        result = verify_piece(next, arena->read_buf, sizeof(arena->read_buf));
+#endif
     union { float value; uint32_t bits; } logit = { .value = arena->last_logit };
+#ifdef Q3F_TWO_POSITION
+    uint32_t second = 0;
+    if (result == Q3M_OK) {
+        u64 start = (u64)sc(SYS_TICKS, 0, 0, 0, 0, 0);
+        result = q3f_forward_token(arena, model_read, &object, next, 1, &second);
+        sayn("qwen-real: second elapsed ticks ", (u64)sc(SYS_TICKS, 0, 0, 0, 0, 0) - start);
+#ifdef Q3F_CHECK_PIECES
+        if (result == Q3M_OK)
+            result = verify_piece(second, arena->read_buf, sizeof(arena->read_buf));
+#endif
+        if (result == Q3M_OK) {
+            union { float value; uint32_t bits; } score = { .value = arena->last_logit };
+            sayn("qwen-real: second token ", second);
+            sayn("qwen-real: second logit bits ", score.bits);
+        }
+    }
+    while (allocated) {
+        if (sc(SYS_MEM, 11, (i64)arena->history[--allocated], 0, 0, 0) != 0) quit(3);
+    }
+#endif
     if (sc(SYS_MEM, MEM_SHRINK, (i64)pages, 0, 0, 0) != 0) quit(3);
     if (result != Q3M_OK) {
         sayn("qwen-real: forward rejected code ", (u64)(-result));
