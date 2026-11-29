@@ -267,6 +267,7 @@ void shell_set_pointer(struct shell *sh, int32_t x, int32_t y);
 int  shell_handle(struct shell *sh, const struct input_event *e);
 /* Navigation. All return 1 if the screen changed. Unknown screens are refused. */
 int  shell_go(struct shell *sh, uint32_t screen);
+int  shell_search_app(struct shell *sh, uint32_t app);
 int  shell_back(struct shell *sh);
 int  shell_restore_space(struct shell *sh, uint32_t index);                 /* boot: apply a validated stored selection without writing */
 int  shell_select_space(struct shell *sh, uint32_t index);                  /* refuses index >= SHELL_SPACES */

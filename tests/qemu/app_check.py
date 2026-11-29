@@ -128,6 +128,12 @@ def main():
             check("the packaged shell can return Home and open Aura", tab_to(SID_DOCK_HOME) and (tap("ret") or True) and
                   wait_for(lambda: screen_now() == "Home", 15) and tab_to(SID_APP_AURA) and (tap("ret") or True) and
                   wait_for(lambda: screen_now() == "Aura", 15))
+            typ("find notes"); tap("ret")
+            check("Aura searches the installed app registry without launching Notes", wait_for(lambda:
+                  "kind=search_app decision=allow_now reason=none state=1 [Done: Find Notes] screen=Index" in log()
+                  and "shell: query=[Notes]" in log(), 25) and "apps: launched notes" not in log())
+            tap("esc"); tap("esc")
+            check("Back returns from app search to Aura", wait_for(lambda: screen_now() == "Aura", 15))
             typ("open notes"); tap("ret")
             check("Aura executes the typed Notes launch and opens Pages", wait_for(lambda:
                   "kind=open_app decision=allow_now reason=none state=1 [Done: Open Notes] screen=Pages" in log(), 30))

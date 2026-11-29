@@ -9,6 +9,7 @@ int aura_execute_s0(struct shell *sh, const struct aura_intent *in, const struct
     if (!sh || !in || !caps) return 0;
     if (!aura_validate(in, caps) || in->status != AS_ACTIONABLE || in->risk != 0) return 0;      /* only a validated S0 navigation */
     if (shell_is_locked(sh) || sh->about_open || sh->corner_open || sh->review_open) return 0;                                            /* a modal owns the screen: never navigate behind it */
+    if (in->kind == AK_SEARCH_APP) return shell_search_app(sh, in->target);
     if (in->kind == AK_OPEN_APP) {
         if (!sh->launcher || !sh->launcher->available || !sh->launcher->launch) return 0;
         if (in->target <= APP_NONE || in->target >= APP_COUNT) return 0;
@@ -125,7 +126,7 @@ void aura_run_queued(struct shell *sh, const struct bp_env *env, uint32_t pid, u
     struct bp_result d; d.decision = BP_DENY; d.reason = BPR_BAD_REQUESTER; d.risk = 0; d.principal = 0;
     uint64_t g = 0; uint32_t pr = 0, rt = 0;
     if (env->lookup(pid, &g, &pr, &rt) && g != 0 && g == gen && (rt & BP_RIGHT_NAVIGATE) &&
-        in->kind != AK_TIMER && in->kind != AK_OPEN_APP &&
+        in->kind != AK_TIMER && in->kind != AK_OPEN_APP && in->kind != AK_SEARCH_APP &&
         !(in->kind == AK_OPEN_SCREEN && in->target == ASC_TRAIL) &&
         aura_validate(in, env->caps) && in->status == AS_ACTIONABLE) {
         int ok = env->nav_service ? aura_execute_s0(sh, in, env->caps) : 0;

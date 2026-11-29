@@ -103,6 +103,24 @@ int main(void)
     CHECK("Notes: unavailable (no native Notes app)", o.state == AX_UNAVAILABLE && strstr(o.msg, "no Notes app") != 0);
     CAPS.notes = 1; notes_available = 1; notes_result = APPS_OK; launches = 0;
     shell_set_launcher(&sh, &LAUNCHER);
+    o = run(2, "find notes");
+    CHECK("a client cannot search the installed app registry",
+          o.state == AX_DENIED && o.reason == BPR_NO_RIGHT && launches == 0);
+    o = run(0, "find");
+    CHECK("a missing search target asks for an app", o.intent.kind == AK_CLARIFY);
+    o = run(0, "search for Notes app");
+    CHECK("approved search prefills Index without launching Notes",
+          o.state == AX_DONE && o.intent.kind == AK_SEARCH_APP && sh.screen == SCR_INDEX &&
+          strcmp(sh.query, "Notes") == 0 && sh.nres > 0 && launches == 0);
+    struct aura_intent search = o.intent;
+    search.target = 255;
+    CHECK("a forged app index fails independent validation", !aura_validate(&search, &CAPS));
+    shell_go(&sh, SCR_HOME);
+    notes_available = 0;
+    o = run(0, "find notes");
+    CHECK("search rechecks the live registry and preserves the screen on failure",
+          o.state == AX_FAILED && sh.screen == SCR_HOME && launches == 0);
+    notes_available = 1;
     o = run(2, "open notes");
     CHECK("a client with navigation rights cannot launch Notes", o.state == AX_DENIED && o.reason == BPR_NO_RIGHT && launches == 0);
     struct aura_intent open_notes = o.intent;
