@@ -50,6 +50,11 @@ if [ -n "$tokenizer" ]; then
     fi
 fi
 if [ "$neon" = 1 ]; then set -- "$@" -DQ3F_EL0_NEON; fi
+cancel_test=${AURORA_QWEN_CANCEL_TEST:-0}
+if [ "$cancel_test" = 1 ]; then
+    [ -z "$tokenizer" ] || { echo "cancel fixture accepts only the model" >&2; exit 2; }
+    set -- "$@" -DQ3F_CANCEL_TEST
+fi
 aarch64-linux-gnu-gcc -O2 "$@" -D"$profile" -ffreestanding -fno-builtin -fno-math-errno \
     -nostdlib -static -no-pie -Wall -Wextra -Werror -Wl,-T,tests/programs/user.ld \
     -Wl,-z,max-page-size=4096 -Wl,--build-id=none -I kernel/include \
@@ -104,6 +109,15 @@ tail -25 "$log"
 grep -q 'Boot complete' "$log"
 if [ "$neon" = 1 ]; then grep -q 'qwen-real: NEON row-dot smoke passed' "$log"; fi
 grep -q 'qwen-real: verified 28-layer model index' "$log"
+if [ "$cancel_test" = 1 ]; then
+    grep -q 'qwen-real: cancelled vocabulary scan published no result' "$log"
+    grep -Eq 'object 0 as PRINCIPAL_INFER: terminated with exit 0: PASS' "$log"
+    grep -Eq 'no leaks: every page is back and no process remains: PASS' "$log"
+    section=$(sed -n '/qwen-real: verified 28-layer model index/,$p' "$log")
+    ! printf '%s\n' "$section" | grep -Eq 'qwen-real: next token|FAULT at EL0' || exit 1
+    echo 'PASS: real model EL0 cancellation published no token or logit and reclaimed resources'
+    exit 0
+fi
 grep -Eq "qwen-real: next token $expected[[:space:]]*$" "$log"
 python3 - "$work/host.log" "$log" "$verify_profile" <<'PY_LOGIT'
 import math

@@ -19,8 +19,19 @@
 
 struct model_info { uint64_t size; uint32_t kind, reserved; char name[32]; uint8_t digest[32]; };
 
+#ifdef Q3F_CANCEL_TEST
+static uint64_t cancellation_offset, vocabulary_end;
+static int cancelled;
+#endif
+
 static int64_t model_read(void *ctx, uint64_t off, uint8_t *buf, uint64_t len)
 {
+#ifdef Q3F_CANCEL_TEST
+    if (cancellation_offset && off >= cancellation_offset && off < vocabulary_end) {
+        cancelled = 1;
+        return -1;
+    }
+#endif
     return sc(SYS_MODEL, MODEL_READ, (i64)*(uint64_t *)ctx, (i64)off, (i64)buf, (i64)len);
 }
 
@@ -112,6 +123,20 @@ void __attribute__((section(".text._start"))) _start(u64 mode)
             result = q3f_forward_token(arena, model_read, &object, tokens[0], 0, 0);
         if (result == Q3M_OK)
             result = q3f_forward_token(arena, model_read, &object, tokens[1], 1, &next);
+#elif defined(Q3F_CANCEL_TEST)
+        if (arena->lm_head.storage == Q3M_STORAGE_ROW_I8_F32) {
+            const struct q3m_tensor_desc *head = &arena->lm_head;
+            /* The fixture allows the first weight batch, then cancels.
+             * Token zero's embedding uses the start of the same tensor. */
+            cancellation_offset = head->offset + (uint64_t)4 * head->rows
+                                + (Q3M_CHUNK / head->cols) * head->cols;
+            vocabulary_end = head->offset + head->bytes;
+            next = UINT32_MAX;
+            arena->last_logit = -99.0f;
+            result = q3f_forward_token(arena, model_read, &object, 0, 0, &next);
+        } else {
+            result = Q3M_E_FORMAT;
+        }
 #else
         result = q3f_forward_token(arena, model_read, &object, 151643, 0, &next);
 #endif
@@ -145,6 +170,12 @@ void __attribute__((section(".text._start"))) _start(u64 mode)
     }
 #endif
     if (sc(SYS_MEM, MEM_SHRINK, (i64)pages, 0, 0, 0) != 0) quit(3);
+#ifdef Q3F_CANCEL_TEST
+    if (cancelled && result == Q3M_E_READ && next == UINT32_MAX && logit.value == -99.0f) {
+        say("qwen-real: cancelled vocabulary scan published no result");
+        quit(0);
+    }
+#endif
     if (result != Q3M_OK) {
         sayn("qwen-real: forward rejected code ", (u64)(-result));
         quit(3);
