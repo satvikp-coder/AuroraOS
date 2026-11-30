@@ -20,7 +20,11 @@
 
 struct model_info { uint64_t size; uint32_t kind, reserved; char name[32]; uint8_t digest[32]; };
 
-atic uint64_t io_ticks, io_calls, io_bytes;
+#ifdef Q3F_CANCEL_TEST
+static uint64_t cancellation_offset, vocabulary_end;
+static int cancelled;
+#endif
+static uint64_t io_ticks, io_calls, io_bytes;
 static uint8_t *io_cache;
 static uint64_t io_cache_obj = UINT64_MAX, io_cache_off, io_cache_len;
 #define IO_CACHE_BYTES 65536u
