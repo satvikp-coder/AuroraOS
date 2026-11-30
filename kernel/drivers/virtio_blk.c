@@ -66,6 +66,8 @@
 #define DESC_NEXT 1u
 #define DESC_WRITE 2u
 #define CHUNK_SECTORS 8u             /* one bounce page = 8 sectors per request */
+#define BLKM_BATCH_SECTORS 128u      /* 64 KiB read-only model-volume batch bounce */
+static uint8_t blkm_batch_bounce[BLKM_BATCH_SECTORS * BLK_SECTOR] __attribute__((aligned(4096)));
 
 struct desc { uint64_t addr; uint32_t len; uint16_t flags, next; };
 struct reqhdr { uint32_t type, reserved; uint64_t sector; };
@@ -283,7 +285,8 @@ static int submit(uint32_t type, uint64_t sector, uint32_t data_len, int device_
     uint32_t n = 0;
     D.desc[n].addr = (uint64_t)(uintptr_t)D.hdr; D.desc[n].len = sizeof *D.hdr; D.desc[n].flags = DESC_NEXT; D.desc[n].next = (uint16_t)(n + 1); n++;
     if (data_len) {
-        D.desc[n].addr = (uint64_t)(uintptr_t)D.bounce; D.desc[n].len = data_len;
+        uint8_t *b = (cur == &DEVS[1] && data_len > CHUNK_SECTORS * BLK_SECTOR) ? blkm_batch_bounce : D.bounce;
+        D.desc[n].addr = (uint64_t)(uintptr_t)b; D.desc[n].len = data_len;
         D.desc[n].flags = (uint16_t)(DESC_NEXT | (device_writes_data ? DESC_WRITE : 0)); D.desc[n].next = (uint16_t)(n + 1); n++;
     }
     D.desc[n].addr = (uint64_t)(uintptr_t)D.status; D.desc[n].len = 1; D.desc[n].flags = DESC_WRITE; D.desc[n].next = 0;
@@ -325,13 +328,21 @@ int blk_read(uint64_t sector, void *buf, uint32_t nsect)
     int rc = check_range(sector, nsect, buf);
     if (rc) return rc;
     uint8_t *out = (uint8_t *)buf;
+    uint32_t max_sect = (cur == &DEVS[1]) ? BLKM_BATCH_SECTORS : CHUNK_SECTORS;
     while (nsect) {
-        uint32_t c = nsect > CHUNK_SECTORS ? CHUNK_SECTORS : nsect;
-        for (uint32_t i = 0; i < c * BLK_SECTOR; i++) D.bounce[i] = 0xA5;   /* a failed read never leaves old data looking valid */
+        uint32_t c = nsect > max_sect ? max_sect : nsect;
+        uint8_t *b = (cur == &DEVS[1] && c > CHUNK_SECTORS) ? blkm_batch_bounce : D.bounce;
+        uint64_t *b64 = (uint64_t *)b;
+        for (uint32_t i = 0; i < (c * BLK_SECTOR) / 8u; i++) b64[i] = 0xA5A5A5A5A5A5A5A5ULL;   /* a failed read never leaves old data looking valid */
         rc = submit(T_IN, sector, c * BLK_SECTOR, 1);
         if (rc) return rc;
         mb();
-        for (uint32_t i = 0; i < c * BLK_SECTOR; i++) out[i] = D.bounce[i];
+        if (((uintptr_t)out & 7u) == 0) {
+            uint64_t *o64 = (uint64_t *)out;
+            for (uint32_t i = 0; i < (c * BLK_SECTOR) / 8u; i++) o64[i] = b64[i];
+        } else {
+            for (uint32_t i = 0; i < c * BLK_SECTOR; i++) out[i] = b[i];
+        }
         out += c * BLK_SECTOR; sector += c; nsect -= c;
     }
     return BLK_OK;

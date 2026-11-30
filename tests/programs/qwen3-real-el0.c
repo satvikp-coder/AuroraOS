@@ -16,6 +16,7 @@
 #define MEM_SHRINK 2
 #define MODEL_INFO 1
 #define MODEL_READ 2
+#define MODEL_READ_BATCH 3
 
 struct model_info { uint64_t size; uint32_t kind, reserved; char name[32]; uint8_t digest[32]; };
 
@@ -23,6 +24,19 @@ struct model_info { uint64_t size; uint32_t kind, reserved; char name[32]; uint8
 static uint64_t cancellation_offset, vocabulary_end;
 static int cancelled;
 #endif
+static uint64_t io_ticks, io_calls, io_bytes;
+static uint8_t *io_cache;
+static uint64_t io_cache_obj = UINT64_MAX, io_cache_off, io_cache_len;
+#define IO_CACHE_BYTES 65536u
+
+static void copy_bytes(uint8_t *dst, const uint8_t *src, uint64_t n)
+{
+    while (n && (((uintptr_t)dst | (uintptr_t)src) & 7u) == 0 && n >= 8u) {
+        *(uint64_t *)dst = *(const uint64_t *)src;
+        dst += 8u; src += 8u; n -= 8u;
+    }
+    for (uint64_t i = 0; i < n; ++i) dst[i] = src[i];
+}
 
 static int64_t model_read(void *ctx, uint64_t off, uint8_t *buf, uint64_t len)
 {
@@ -32,7 +46,52 @@ static int64_t model_read(void *ctx, uint64_t off, uint8_t *buf, uint64_t len)
         return -1;
     }
 #endif
-    return sc(SYS_MODEL, MODEL_READ, (i64)*(uint64_t *)ctx, (i64)off, (i64)buf, (i64)len);
+
+    uint64_t obj = *(uint64_t *)ctx;
+    if (len == 0) return -1;
+    if (!io_cache) {
+        u64 t0 = (u64)sc(SYS_TICKS, 0, 0, 0, 0, 0);
+        int64_t r = sc(SYS_MODEL, MODEL_READ, (i64)obj, (i64)off, (i64)buf, (i64)len);
+        io_ticks += (u64)sc(SYS_TICKS, 0, 0, 0, 0, 0) - t0;
+        io_calls++;
+        if (r > 0) io_bytes += (uint64_t)r;
+        return r;
+    }
+    if (obj == io_cache_obj && off >= io_cache_off &&
+        off - io_cache_off < io_cache_len) {
+        uint64_t avail = io_cache_len - (off - io_cache_off);
+        if (avail >= len) {
+            copy_bytes(buf, io_cache + (off - io_cache_off), len);
+            return (int64_t)len;
+        }
+        copy_bytes(buf, io_cache + (off - io_cache_off), avail);
+        uint64_t next_off = off + avail;
+        uint64_t rem = len - avail;
+        u64 t0 = (u64)sc(SYS_TICKS, 0, 0, 0, 0, 0);
+        int64_t got = sc(SYS_MODEL, MODEL_READ_BATCH, (i64)obj, (i64)next_off, (i64)io_cache, (i64)IO_CACHE_BYTES);
+        io_ticks += (u64)sc(SYS_TICKS, 0, 0, 0, 0, 0) - t0;
+        io_calls++;
+        if (got <= 0) return got == 0 ? (int64_t)avail : got;
+        io_bytes += (uint64_t)got;
+        io_cache_off = next_off;
+        io_cache_len = (uint64_t)got;
+        uint64_t take = (uint64_t)got < rem ? (uint64_t)got : rem;
+        copy_bytes(buf + avail, io_cache, take);
+        return (int64_t)(avail + take);
+    }
+    u64 t0 = (u64)sc(SYS_TICKS, 0, 0, 0, 0, 0);
+    int64_t got = sc(SYS_MODEL, MODEL_READ_BATCH, (i64)obj, (i64)off, (i64)io_cache, (i64)IO_CACHE_BYTES);
+    io_ticks += (u64)sc(SYS_TICKS, 0, 0, 0, 0, 0) - t0;
+    io_calls++;
+    if (got <= 0) return got;
+    io_bytes += (uint64_t)got;
+    io_cache_obj = obj;
+    io_cache_off = off;
+    io_cache_len = (uint64_t)got;
+    uint64_t take = (uint64_t)got < len ? (uint64_t)got : len;
+    copy_bytes(buf, io_cache, take);
+    return (int64_t)take;
+
 }
 
 _Static_assert(sizeof(struct q3f_arena) <= USER_HEAP_MAX_PAGES * USER_PAGE_BYTES,
@@ -90,6 +149,12 @@ void __attribute__((section(".text._start"))) _start(u64 mode)
     struct model_info info;
     i64 rc = sc(SYS_MODEL, MODEL_INFO, 0, (i64)&info, 0, 0);
     if (rc != 0) quit(4);
+    i64 cache_va = sc(SYS_MEM, 10, (1ULL << 48) | IO_CACHE_BYTES, 0, 0, 0);
+    if (cache_va <= 0) {
+        say("qwen-real: no memory for io cache");
+        quit(3);
+    }
+    io_cache = (uint8_t *)(uintptr_t)cache_va;
     const uint64_t pages = (sizeof(struct q3f_arena) + USER_PAGE_BYTES - 1u) / USER_PAGE_BYTES;
     if (sc(SYS_MEM, MEM_GROW, (i64)pages, 0, 0, 0) != (i64)pages) {
         say("qwen-real: no memory for model arena");
@@ -141,6 +206,9 @@ void __attribute__((section(".text._start"))) _start(u64 mode)
         result = q3f_forward_token(arena, model_read, &object, 151643, 0, &next);
 #endif
         sayn("qwen-real: first elapsed ticks ", (u64)sc(SYS_TICKS, 0, 0, 0, 0, 0) - start);
+        sayn("qwen-real: io ticks ", io_ticks);
+        sayn("qwen-real: io calls ", io_calls);
+        sayn("qwen-real: io kib ", io_bytes / 1024u);
     }
 #ifdef Q3F_CHECK_PIECES
     if (result == Q3M_OK)
@@ -169,6 +237,7 @@ void __attribute__((section(".text._start"))) _start(u64 mode)
         if (sc(SYS_MEM, 11, (i64)arena->history[--allocated], 0, 0, 0) != 0) quit(3);
     }
 #endif
+    if (io_cache && sc(SYS_MEM, 11, (i64)io_cache, 0, 0, 0) != 0) quit(3);
     if (sc(SYS_MEM, MEM_SHRINK, (i64)pages, 0, 0, 0) != 0) quit(3);
 #ifdef Q3F_CANCEL_TEST
     if (cancelled && result == Q3M_E_READ && next == UINT32_MAX && logit.value == -99.0f) {
