@@ -20,7 +20,7 @@
 
 struct model_info { uint64_t size; uint32_t kind, reserved; char name[32]; uint8_t digest[32]; };
 
-static uint64_t io_ticks, io_calls, io_bytes;
+atic uint64_t io_ticks, io_calls, io_bytes;
 static uint8_t *io_cache;
 static uint64_t io_cache_obj = UINT64_MAX, io_cache_off, io_cache_len;
 #define IO_CACHE_BYTES 65536u
@@ -36,6 +36,13 @@ static void copy_bytes(uint8_t *dst, const uint8_t *src, uint64_t n)
 
 static int64_t model_read(void *ctx, uint64_t off, uint8_t *buf, uint64_t len)
 {
+#ifdef Q3F_CANCEL_TEST
+    if (cancellation_offset && off >= cancellation_offset && off < vocabulary_end) {
+        cancelled = 1;
+        return -1;
+    }
+#endif
+
     uint64_t obj = *(uint64_t *)ctx;
     if (len == 0) return -1;
     if (!io_cache) {
@@ -80,6 +87,7 @@ static int64_t model_read(void *ctx, uint64_t off, uint8_t *buf, uint64_t len)
     uint64_t take = (uint64_t)got < len ? (uint64_t)got : len;
     copy_bytes(buf, io_cache, take);
     return (int64_t)take;
+
 }
 
 _Static_assert(sizeof(struct q3f_arena) <= USER_HEAP_MAX_PAGES * USER_PAGE_BYTES,
@@ -176,6 +184,20 @@ void __attribute__((section(".text._start"))) _start(u64 mode)
             result = q3f_forward_token(arena, model_read, &object, tokens[0], 0, 0);
         if (result == Q3M_OK)
             result = q3f_forward_token(arena, model_read, &object, tokens[1], 1, &next);
+#elif defined(Q3F_CANCEL_TEST)
+        if (arena->lm_head.storage == Q3M_STORAGE_ROW_I8_F32) {
+            const struct q3m_tensor_desc *head = &arena->lm_head;
+            /* The fixture allows the first weight batch, then cancels.
+             * Token zero's embedding uses the start of the same tensor. */
+            cancellation_offset = head->offset + (uint64_t)4 * head->rows
+                                + (Q3M_CHUNK / head->cols) * head->cols;
+            vocabulary_end = head->offset + head->bytes;
+            next = UINT32_MAX;
+            arena->last_logit = -99.0f;
+            result = q3f_forward_token(arena, model_read, &object, 0, 0, &next);
+        } else {
+            result = Q3M_E_FORMAT;
+        }
 #else
         result = q3f_forward_token(arena, model_read, &object, 151643, 0, &next);
 #endif
@@ -213,6 +235,12 @@ void __attribute__((section(".text._start"))) _start(u64 mode)
 #endif
     if (io_cache && sc(SYS_MEM, 11, (i64)io_cache, 0, 0, 0) != 0) quit(3);
     if (sc(SYS_MEM, MEM_SHRINK, (i64)pages, 0, 0, 0) != 0) quit(3);
+#ifdef Q3F_CANCEL_TEST
+    if (cancelled && result == Q3M_E_READ && next == UINT32_MAX && logit.value == -99.0f) {
+        say("qwen-real: cancelled vocabulary scan published no result");
+        quit(0);
+    }
+#endif
     if (result != Q3M_OK) {
         sayn("qwen-real: forward rejected code ", (u64)(-result));
         quit(3);
