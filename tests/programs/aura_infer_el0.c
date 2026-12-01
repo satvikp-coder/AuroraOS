@@ -14,8 +14,22 @@
 #include <aura_infer_svc.h>
 #include <broker_policy.h>
 
-#define SYS_MODEL 11
+#define SYS_GETPID 3
+#define SYS_SEND   6
+#define SYS_RECV   7
+#define SYS_MODEL  11
 #define MODEL_INFO 1
+
+static inline i64 sc_recv(void *buf, u64 cap, u64 flags, u64 *from_out)
+{
+    register i64 x8 __asm__("x8") = SYS_RECV;
+    register i64 x0 __asm__("x0") = (i64)buf;
+    register i64 x1 __asm__("x1") = (i64)cap;
+    register i64 x2 __asm__("x2") = (i64)flags;
+    __asm__ volatile ("svc #0" : "+r"(x0), "+r"(x1) : "r"(x8), "r"(x2) : "memory");
+    if (from_out) *from_out = (u64)x1;
+    return x0;
+}
 
 void *memset(void *dst, int c, size_t n)
 {
@@ -132,6 +146,29 @@ void __attribute__((section(".text._start"))) _start(u64 mode)
     aura_svc_handle(&svc, &req, el0_model_cb, &scen, 0, 0, &resp);
     if (resp.status != AURA_SVC_OK_FALLBACK || svc.shed.state != MS_SHED) quit(2);
     say("aura_infer_el0: cancel + shed PASS");
+
+    /* 5. Real SYS_IPC (SYS_SEND / SYS_RECV) round-trip with 64-byte mailbox framing */
+    i64 my_pid = sc(SYS_GETPID, 0, 0, 0, 0, 0);
+    if (my_pid <= 0) quit(2);
+    if (ms_try_load(&svc.shed, 10u * 1024u * 1024u, 4u * 1024u * 1024u) != MS_OK) quit(2);
+    scen = 1;
+    memset(&req, 0, sizeof(req));
+    req.req_id = 6; req.op = AURA_SVC_SUBMIT; req.len = 12; req.flags = 1;
+    memcpy(req.prompt, "what is 2+2?", 12);
+    if (sc(SYS_SEND, my_pid, (i64)&req, (i64)sizeof(req), 0, 0) != 0) quit(2);
+
+    struct aura_svc_req rx_req;
+    u64 from_pid = 0;
+    memset(&rx_req, 0, sizeof(rx_req));
+    if (sc_recv(&rx_req, sizeof(rx_req), 0, &from_pid) != (i64)sizeof(req) || from_pid != (u64)my_pid) quit(2);
+    aura_svc_handle(&svc, &rx_req, el0_model_cb, &scen, 0, 0, &resp);
+    if (sc(SYS_SEND, my_pid, (i64)&resp, (i64)sizeof(resp), 0, 0) != 0) quit(2);
+
+    struct aura_svc_resp rx_resp;
+    memset(&rx_resp, 0, sizeof(rx_resp));
+    if (sc_recv(&rx_resp, sizeof(rx_resp), 0, &from_pid) != (i64)sizeof(resp) || from_pid != (u64)my_pid) quit(2);
+    if (rx_resp.req_id != 6 || rx_resp.status != AURA_SVC_OK_MODEL || rx_resp.has_intent) quit(2);
+    say("aura_infer_el0: SYS_IPC roundtrip PASS");
 
     quit(0);
 }
