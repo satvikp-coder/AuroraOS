@@ -44,6 +44,7 @@ for i in $(seq 1 120); do
         grep -q 'aura_infer_el0: model response PASS' "$out/serial.log" &&
         grep -q 'aura_infer_el0: S3 proposal rejected PASS' "$out/serial.log" &&
         grep -q 'aura_infer_el0: cancel + shed PASS' "$out/serial.log" &&
+        grep -q 'aura_infer_el0: SYS_IPC roundtrip PASS' "$out/serial.log" &&
         grep -q 'object 0 as PRINCIPAL_INFER: terminated with exit 0: PASS' "$out/serial.log" &&
         grep -q 'denied: object 0 under an ordinary application identity: exit 4: PASS' "$out/serial.log" &&
         grep -q 'no leaks: every page is back and no process remains: PASS' "$out/serial.log" &&
