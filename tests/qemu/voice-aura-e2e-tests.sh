@@ -35,6 +35,9 @@ $CC $PF -I kernel/include -o "$out/voice_aura_e2e.elf" \
     kernel/ui/aura_cmd.c \
     kernel/ui/broker_policy.c
 "${CROSS_COMPILE:-aarch64-linux-gnu-}strip" "$out/voice_aura_e2e.elf"
+elf_bytes=$(wc -c < "$out/voice_aura_e2e.elf")
+echo "Stripped voice_aura_e2e.elf size: ${elf_bytes} bytes"
+[ "$elf_bytes" -le 24576 ] || { echo "FAIL: voice_aura_e2e.elf ($elf_bytes bytes) exceeds 24576 bytes" >&2; exit 1; }
 ls -lh "$out/voice_aura_e2e.elf"
 cc -std=c11 -Wall -Wextra -O1 -I tests/tools/shim -I kernel/include -o "$out/mkafs" tests/tools/mkafs.c kernel/fs/afs.c
 "$out/mkafs" "$out/sys.img" 2048 installer 0x7 rxreader.elf "$out/voice_aura_e2e.elf" >"$out/mkafs.log"
@@ -85,10 +88,13 @@ for i in $(seq 1 240); do
     if grep -q 'voice_e2e: HOME -> Aura -> Broker -> TTS PASS' "$out/serial.log" &&
         grep -q 'voice_e2e: NOTES -> Aura -> Broker -> TTS PASS' "$out/serial.log" &&
         grep -q 'voice_e2e: TIMER -> Aura -> Broker -> TTS PASS' "$out/serial.log" &&
+        grep -q 'voice_e2e: cancel + RX clean PASS' "$out/serial.log" &&
+        grep -q 'voice_e2e: SETTINGS -> Aura -> Broker -> TTS PASS' "$out/serial.log" &&
         grep -q 'voice_e2e: lock + replay + S3 rejection PASS' "$out/serial.log" &&
         grep -q 'sound capture exit revoked EL0 owner' "$out/serial.log" &&
         grep -q 'sound capture EL0 self-test passed' "$out/serial.log" &&
         grep -q 'Boot complete' "$out/serial.log"; then
+        grep 'voice_e2e:' "$out/serial.log"
         echo "PASS: Full Voice -> Speech -> Aura -> Broker -> TTS E2E verified in QEMU"
         exit 0
     fi

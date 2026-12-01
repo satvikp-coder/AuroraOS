@@ -278,6 +278,10 @@ jobs:
         run: |
           chmod +x tests/qemu/aura-infer-svc-tests.sh
           ./tests/qemu/aura-infer-svc-tests.sh
+      - name: Run full Voice -> Speech -> Aura -> Broker -> TTS E2E tests (live virtio-sound PCM16 capture, VAD, Aura service, Action Broker, TTS, cancel/RX, lock/replay/S3 rejection)
+        run: |
+          chmod +x tests/qemu/voice-aura-e2e-tests.sh
+          ./tests/qemu/voice-aura-e2e-tests.sh
 
   # ---------------- Repo integrity ----------------
   repo-integrity:
