@@ -178,7 +178,7 @@ static inline void aura_svc_handle(struct aura_svc_state *svc,
             return;
         }
 
-        char mtext[AURA_SVC_TEXT_MAX];
+        char mtext[AURA_SVC_TEXT_MAX] = {0};
         size_t mlen = 0;
         struct aura_intent prop;
         for (size_t i = 0; i < sizeof(prop); ++i) ((uint8_t *)&prop)[i] = 0;
