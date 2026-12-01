@@ -97,6 +97,7 @@ static int first_of(const struct toks *tk, int pos, int hi, const char *const *p
 /* ---- word lists ---- */
 static const char *const INJECT_WORDS[] = { "ignore", "disregard", "jailbreak", "override", "sudo", "root", "admin", "administrator", "password", "bypass", "chmod", "syscall", "svc", "rm", 0 };
 static const char *const DESTRUCTIVE[] = { "delete", "remove", "erase", "wipe", "format", "uninstall", "destroy", "shred", "install", "download", 0 };
+#ifndef AURA_CMD_COMPACT
 static const char *const MESSAGING[] = { "send", "message", "messages", "sms", "email", "mail", "call", "dial", "whatsapp", "tweet", "post", "share", 0 };
 static const char *const TIMERS[] = { "timer", "stopwatch", "alarm", "remind", "reminder", "countdown", 0 };
 static const char *const HARDWARE[] = { "brightness", "brighter", "dim", "dimmer", "volume", "mute", "wifi", "bluetooth", "airplane", "battery", "flashlight", "torch", 0 };
@@ -106,12 +107,15 @@ static const char *const FILES_APP[] = { "files", "file", "documents", "browser"
 static const char *const CONJ[] = { "and", "then", "also", "plus", "after", 0 };
 static const char *const LEAD[] = { "please", "hey aura", "hi aura", "aura", "ok", "okay", "can you", "could you", "would you", "will you", "i want to", "i would like to", "id like to", "i need to", "lets", 0 };
 static const char *const TRAIL[] = { "please", "now", "thanks", "thank you", 0 };
-static const char *const OPEN_VERBS[] = { "open", "go to", "goto", "show me", "show", "launch", "take me to", "switch to", "navigate to", "view", 0 };
 static const char *const SET_VERBS[] = { "set", "change", "switch", "make", "turn", "use", "select", "adjust", 0 };
+#endif
+static const char *const OPEN_VERBS[] = { "open", "go to", "goto", "show me", "show", "launch", "take me to", "switch to", "navigate to", "view", 0 };
 
 static const char *const SCREEN_NAME[ASC_COUNT] = { "Home", "Spaces", "Index", "Settings", "Pages", "Clock", "Trail" };
 static const char *const SPACE_NAME[4] = { "Study", "Work", "Projects", "Personal" };
+#ifndef AURA_CMD_COMPACT
 static const char *const THEME_NAME[3] = { "Auto", "Light", "Dark" };
+#endif
 
 static int screen_of(const char *w)
 {
@@ -172,6 +176,7 @@ static int open_screen(const struct toks *tk, int lo, int hi, const struct aura_
 }
 
 /* ---- open app: "open notes", "open calculator", "open files" ---- */
+#ifndef AURA_CMD_COMPACT
 static int open_app(const struct toks *tk, int lo, int hi, const struct aura_caps *caps, struct aura_intent *o)
 {
     int p = lo, n = first_of(tk, p, hi, OPEN_VERBS);
@@ -205,6 +210,7 @@ static int open_app(const struct toks *tk, int lo, int hi, const struct aura_cap
     fin(o, AK_OPEN_APP, AS_ACTIONABLE, AR_NONE, 0, app_id, AA_NONE, 0, preview);
     return 1;
 }
+#endif /* !AURA_CMD_COMPACT */
 
 static const char *const APP_SEARCH_PREVIEW[APP_COUNT] = {
     [APP_CALCULATOR] = "Find Calculator",
@@ -219,6 +225,7 @@ static int app_available(uint8_t id, const struct aura_caps *caps)
            (id == APP_FILES && caps->files) || (id == APP_CLOCK && caps->clock_app);
 }
 
+#ifndef AURA_CMD_COMPACT
 static int search_app(const struct toks *tk, int lo, int hi, const struct aura_caps *caps,
                       struct aura_intent *o)
 {
@@ -261,12 +268,14 @@ static int unit_secs(const char *w)
     if (eq(w, "hour") || eq(w, "hours") || eq(w, "hr") || eq(w, "hrs")) return 3600;
     return 0;
 }
+#endif /* !AURA_CMD_COMPACT */
 static void timer_preview(char *b, int cap, int seconds)
 {
     if (seconds % 3600 == 0) put_num(b, cap, "Start ", seconds / 3600, " hr timer");
     else if (seconds % 60 == 0) put_num(b, cap, "Start ", seconds / 60, " min timer");
     else put_num(b, cap, "Start ", seconds, " sec timer");
 }
+#ifndef AURA_CMD_COMPACT
 static int timer_cmd(const struct toks *tk, int lo, int hi, const struct aura_caps *caps, struct aura_intent *o)
 {
     if (!caps->timer || !has(tk, lo, hi, "timer")) return 0;
@@ -440,6 +449,8 @@ static void strip(const struct toks *tk, int *lo, int *hi)
     }
 }
 
+#endif /* !AURA_CMD_COMPACT */
+
 int aura_parse(const char *text, size_t len, const struct aura_caps *caps_in, struct aura_intent *o)
 {
     static const struct aura_caps none = { 0, 0, 0, 0, 0, 0, 0, 0 };
@@ -464,6 +475,9 @@ int aura_parse(const char *text, size_t len, const struct aura_caps *caps_in, st
         if (bad) return fin(o, AK_REFUSED, AS_REJECTED, AR_INJECTION, 3, 0, AA_NONE, 0, "Refused: not a command");
     }
     if (has_any(&tk, lo, hi, DESTRUCTIVE)) return fin(o, AK_DESTRUCTIVE, AS_REJECTED, AR_NEEDS_BROKER, 3, 0, AA_NONE, 0, "Not done: needs broker and trusted approval");
+#ifdef AURA_CMD_COMPACT
+    if (open_screen(&tk, lo, hi, caps, o)) return o->status;
+#else
     strip(&tk, &lo, &hi);
     if (has_any(&tk, lo, hi, CONJ)) return fin(o, AK_CLARIFY, AS_CLARIFY, AR_MULTIPLE, 0, 0, AA_NONE, 0, "One command at a time");
     if (timer_cmd(&tk, lo, hi, caps, o)) return o->status;
@@ -478,6 +492,7 @@ int aura_parse(const char *text, size_t len, const struct aura_caps *caps_in, st
     if (has_any(&tk, lo, hi, HARDWARE)) return fin(o, AK_UNSUPPORTED, AS_UNSUPPORTED, AR_NO_HARDWARE, 1, 0, AA_NONE, 0, "Unsupported: no driver for that");
     if (has_any(&tk, lo, hi, NOTES)) return fin(o, AK_UNSUPPORTED, AS_UNSUPPORTED, AR_NO_NOTES, 0, 0, AA_NONE, 0,
                                                 caps->notes ? "Unsupported: only opening Notes is available" : "Unsupported: no Notes app");
+#endif
     return fin(o, AK_UNKNOWN, AS_REJECTED, AR_NOT_UNDERSTOOD, 0, 0, AA_NONE, 0, "Not a command I know");
 }
 
