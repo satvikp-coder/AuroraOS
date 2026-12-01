@@ -56,6 +56,18 @@ static inline const char *sa_cmd_to_phrase(uint8_t cmd, const char **out_cue)
     case SKW_CMD_CANCEL_TIMER:
         if (out_cue) *out_cue = "Cancel";
         return "cancel timer";
+    case SKW_CMD_OPEN_CALC:
+        if (out_cue) *out_cue = "Calc";
+        return "open calculator";
+    case SKW_CMD_OPEN_CLOCK:
+        if (out_cue) *out_cue = "Clock";
+        return "open clock";
+    case SKW_CMD_START_TIMER:
+        if (out_cue) *out_cue = "Timer";
+        return "timer 5 minutes";
+    case SKW_CMD_SEARCH_APPS:
+        if (out_cue) *out_cue = "Search";
+        return "find notes";
     default:
         if (out_cue) *out_cue = 0;
         return 0;
@@ -76,19 +88,20 @@ static inline uint8_t sa_clamp_q7(int32_t v)
     return (uint8_t)v;
 }
 
-static inline int sa_run_turn(audio_vad_state_t *vad_state,
-                              const audio_vad_config_t *vad_cfg,
-                              const struct skw_table *kw_tbl,
-                              const int16_t *pcm,
-                              size_t count,
-                              const struct bp_env *env,
-                              struct bp_replay *replay,
-                              uint32_t pid,
-                              uint64_t gen,
-                              uint64_t nonce,
-                              int16_t *tts_out,
-                              size_t tts_cap,
-                              struct sa_result *res)
+static inline int sa_run_turn_ex(audio_vad_state_t *vad_state,
+                                 const audio_vad_config_t *vad_cfg,
+                                 const struct skw_table *kw_tbl,
+                                 const int16_t *pcm,
+                                 size_t count,
+                                 const struct bp_env *env,
+                                 struct bp_replay *replay,
+                                 uint32_t pid,
+                                 uint64_t gen,
+                                 uint64_t nonce,
+                                 int locked,
+                                 int16_t *tts_out,
+                                 size_t tts_cap,
+                                 struct sa_result *res)
 {
     if (!res) return SA_E_ARG;
     for (size_t i = 0; i < sizeof(*res); ++i) ((uint8_t *)res)[i] = 0;
@@ -103,6 +116,16 @@ static inline int sa_run_turn(audio_vad_state_t *vad_state,
     if (!res->vad.is_speech) {
         res->status = SA_SILENCE;
         return SA_SILENCE;
+    }
+
+    if (locked) {
+        res->spoken_cue = "Denied";
+        if (tts_synthesize("Denied", 6, tts_out, tts_cap, &res->tts_samples) != TTS_OK) {
+            res->status = SA_E_TTS;
+            return SA_E_TTS;
+        }
+        res->status = SA_DENIED;
+        return SA_DENIED;
     }
 
     if (sf_extract_frame(pcm, count, &res->feat) != SF_OK)
@@ -161,6 +184,24 @@ static inline int sa_run_turn(audio_vad_state_t *vad_state,
 
     res->status = SA_OK;
     return SA_OK;
+}
+
+static inline int sa_run_turn(audio_vad_state_t *vad_state,
+                              const audio_vad_config_t *vad_cfg,
+                              const struct skw_table *kw_tbl,
+                              const int16_t *pcm,
+                              size_t count,
+                              const struct bp_env *env,
+                              struct bp_replay *replay,
+                              uint32_t pid,
+                              uint64_t gen,
+                              uint64_t nonce,
+                              int16_t *tts_out,
+                              size_t tts_cap,
+                              struct sa_result *res)
+{
+    return sa_run_turn_ex(vad_state, vad_cfg, kw_tbl, pcm, count, env, replay,
+                          pid, gen, nonce, 0, tts_out, tts_cap, res);
 }
 
 #endif /* AURORA_SPEECH_ASSISTANT_H */

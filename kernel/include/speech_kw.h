@@ -14,7 +14,7 @@
 #include <stdint.h>
 
 #define SKW_FEAT_DIM      4u
-#define SKW_MAX_TEMPLATES 8u
+#define SKW_MAX_TEMPLATES 16u
 #define SKW_MAX_DIST      20u   /* max L1 distance over 4 int8 [0..127] dims to accept */
 #define SKW_MIN_MARGIN    10u   /* min L1 gap over runner-up command to avoid ambiguity */
 
@@ -23,6 +23,10 @@ enum skw_cmd {
     SKW_CMD_HOME = 1,
     SKW_CMD_OPEN_NOTES = 2,
     SKW_CMD_CANCEL_TIMER = 3,
+    SKW_CMD_OPEN_CALC = 4,
+    SKW_CMD_OPEN_CLOCK = 5,
+    SKW_CMD_START_TIMER = 6,
+    SKW_CMD_SEARCH_APPS = 7,
     SKW_CMD_COUNT
 };
 
@@ -164,6 +168,10 @@ static inline const char *skw_cmd_name(uint8_t cmd)
     case SKW_CMD_HOME:         return "home";
     case SKW_CMD_OPEN_NOTES:   return "open_notes";
     case SKW_CMD_CANCEL_TIMER: return "cancel_timer";
+    case SKW_CMD_OPEN_CALC:    return "open_calc";
+    case SKW_CMD_OPEN_CLOCK:   return "open_clock";
+    case SKW_CMD_START_TIMER:  return "start_timer";
+    case SKW_CMD_SEARCH_APPS:  return "search_apps";
     default:                   return "none";
     }
 }
