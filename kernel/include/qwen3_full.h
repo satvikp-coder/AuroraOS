@@ -16,10 +16,10 @@
 #define AURORA_QWEN3_FULL_H
 
 #include <qwen3_model.h>
-#if defined(Q3F_SINGLE_POSITION) + defined(Q3F_TWO_POSITION) + defined(Q3F_THREE_POSITION) > 1
+#if defined(Q3F_SINGLE_POSITION) + defined(Q3F_TWO_POSITION) + defined(Q3F_THREE_POSITION) + defined(Q3F_GEN5) > 1
 #error "choose one compact Qwen3 profile"
 #endif
-#if defined(Q3F_TWO_POSITION) || defined(Q3F_THREE_POSITION)
+#if defined(Q3F_TWO_POSITION) || defined(Q3F_THREE_POSITION) || defined(Q3F_GEN5)
 #define Q3F_COMPACT_HISTORY
 #endif
 #if defined(Q3F_SINGLE_POSITION) || defined(Q3F_COMPACT_HISTORY)
@@ -31,7 +31,9 @@
 #include <stdint.h>
 
 #ifdef Q3F_COMPACT
-#ifdef Q3F_THREE_POSITION
+#ifdef Q3F_GEN5
+#define Q3F_MAX_CTX    5u
+#elif defined(Q3F_THREE_POSITION)
 #define Q3F_MAX_CTX    3u
 #elif defined(Q3F_COMPACT_HISTORY)
 #define Q3F_MAX_CTX    2u
@@ -91,6 +93,8 @@ struct q3f_arena {
     /* Four independent slabs, each holding seven layers. */
 #ifdef Q3F_THREE_POSITION
     uint16_t *history[4];
+#elif defined(Q3F_GEN5)
+    uint8_t *history[4];
 #else
     float *history[4];
 #endif
@@ -397,14 +401,13 @@ static inline void q3f_rope_head(float *vec, uint32_t head_dim, uint32_t pos, fl
     for (uint32_t i = 0; i < half; ++i) {
 #ifdef Q3F_COMPACT_HISTORY
         uint32_t j = i * (128u / head_dim);
-        float c = cosine[j], s = sine[j];
-#ifdef Q3F_THREE_POSITION
-        if (pos == 2) {
-            float cosine2 = c * c - s * s;
-            s = 2.0f * s * c;
-            c = cosine2;
+        float c1 = cosine[j], s1 = sine[j];
+        float c = c1, s = s1;
+        for (uint32_t step = 1; step < pos; ++step) {
+            float nc = c * c1 - s * s1;
+            s = s * c1 + c * s1;
+            c = nc;
         }
-#endif
 #else
         float freq = 1.0f / powf(theta, (float)(2u * i) / (float)head_dim);
         float angle = (float)pos * freq;
@@ -440,7 +443,12 @@ static inline float q3f_silu(float x)
 }
 
 #ifdef Q3F_COMPACT_HISTORY
+#define Q3F_INT8_VEC_BYTES (Q3F_MAX_KV_DIM + (Q3F_MAX_KV_DIM / 128u) * (uint32_t)sizeof(float))
+#ifdef Q3F_GEN5
+#define Q3F_HISTORY_SLAB_BYTES (7u * 4u * 2u * Q3F_INT8_VEC_BYTES)
+#else
 #define Q3F_HISTORY_SLAB_BYTES (7u * 2u * Q3F_MAX_KV_DIM * sizeof(float))
+#endif
 
 #ifdef Q3F_THREE_POSITION
 /* Round to nearest, ties to even. Reject nonfinite or BF16 overflow. */
@@ -461,6 +469,46 @@ static inline const float *q3f_history_head(const uint16_t *layer, unsigned t, u
     if (t == pos) return live + offset;
     const uint16_t *src = layer + (2u * t + plane) * Q3F_MAX_KV_DIM + offset;
     for (unsigned d = 0; d < width; ++d) tmp[d] = q3f_float_bits((uint32_t)src[d] << 16);
+    return tmp;
+}
+#elif defined(Q3F_GEN5)
+static inline int q3f_pack_int8_vec(const float *src, uint32_t dim, uint8_t *dst)
+{
+    uint32_t heads = dim / 128u;
+    int8_t *q = (int8_t *)dst;
+    float *scales = (float *)(dst + Q3F_MAX_KV_DIM);
+    for (uint32_t h = 0; h < heads; ++h) {
+        float max_abs = 0.0f;
+        for (uint32_t d = 0; d < 128u; ++d) {
+            float v = src[h * 128u + d];
+            if (!__builtin_isfinite(v)) return Q3M_E_FORMAT;
+            float av = v < 0.0f ? -v : v;
+            if (av > max_abs) max_abs = av;
+        }
+        float s = max_abs > 0.0f ? max_abs / 127.0f : 0.0f;
+        float inv = s > 0.0f ? 127.0f / max_abs : 0.0f;
+        scales[h] = s;
+        for (uint32_t d = 0; d < 128u; ++d) {
+            float scaled = src[h * 128u + d] * inv;
+            int32_t iv = (int32_t)(scaled >= 0.0f ? scaled + 0.5f : scaled - 0.5f);
+            if (iv > 127) iv = 127;
+            if (iv < -127) iv = -127;
+            q[h * 128u + d] = (int8_t)iv;
+        }
+    }
+    return Q3M_OK;
+}
+
+static inline const float *q3f_history_head_i8(const uint8_t *layer, unsigned t, unsigned pos,
+                                                unsigned plane, unsigned kvh, unsigned width,
+                                                const float *live, float *tmp)
+{
+    if (t == pos) return live + kvh * width;
+    const uint8_t *vec = layer + (2u * t + plane) * Q3F_INT8_VEC_BYTES;
+    const int8_t *q = (const int8_t *)vec + kvh * width;
+    const float *scales = (const float *)(vec + Q3F_MAX_KV_DIM);
+    float s = scales[kvh];
+    for (unsigned d = 0; d < width; ++d) tmp[d] = (float)q[d] * s;
     return tmp;
 }
 #endif
@@ -556,6 +604,15 @@ static inline int q3f_forward_token_impl(struct q3f_arena *a, q3m_read_fn rd, vo
             }
         }
         float head[Q3M_MAX_HEAD_DIM];
+#elif defined(Q3F_GEN5)
+        uint8_t *layer = a->history[l / 7u] + (l % 7u) * 8u * Q3F_INT8_VEC_BYTES;
+        if (pos < Q3F_MAX_CTX - 1u) {
+            uint8_t *keys = layer + 2u * pos * Q3F_INT8_VEC_BYTES;
+            if ((rc = q3f_pack_int8_vec(a->k, kv_dim, keys)) != Q3M_OK ||
+                (rc = q3f_pack_int8_vec(a->v, kv_dim, keys + Q3F_INT8_VEC_BYTES)) != Q3M_OK)
+                return rc;
+        }
+        float head[Q3M_MAX_HEAD_DIM];
 #elif defined(Q3F_COMPACT_HISTORY)
         float *past_k = a->history[l / 7u] + (l % 7u) * (2u * Q3F_MAX_KV_DIM);
         float *past_v = past_k + Q3F_MAX_KV_DIM;
@@ -590,6 +647,8 @@ static inline int q3f_forward_token_impl(struct q3f_arena *a, q3m_read_fn rd, vo
                 for (uint32_t t = 0; t <= pos; ++t) {
 #ifdef Q3F_THREE_POSITION
                     const float *kh = q3f_history_head(layer, t, pos, 0, kvh * HD, HD, a->k, head);
+#elif defined(Q3F_GEN5)
+                    const float *kh = q3f_history_head_i8(layer, t, pos, 0, kvh, HD, a->k, head);
 #else
                     const float *kh = keys[t] + kvh * HD;
 #endif
@@ -617,6 +676,8 @@ static inline int q3f_forward_token_impl(struct q3f_arena *a, q3m_read_fn rd, vo
                 for (uint32_t t = 0; t <= pos; ++t) {
 #ifdef Q3F_THREE_POSITION
                     const float *vh = q3f_history_head(layer, t, pos, 1, kvh * HD, HD, a->v, head);
+#elif defined(Q3F_GEN5)
+                    const float *vh = q3f_history_head_i8(layer, t, pos, 1, kvh, HD, a->v, head);
 #else
                     const float *vh = values[t] + kvh * HD;
 #endif
