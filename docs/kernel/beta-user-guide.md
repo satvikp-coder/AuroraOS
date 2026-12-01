@@ -14,6 +14,7 @@ sh run.sh
 
 - `fresh-install.sh` creates `data/aurora.img` from `aurora-fresh.img` and refuses to overwrite an existing disk unless `--force` is passed.
 - `run.sh` boots QEMU (`virt`, `cortex-a53`, `256M`) on `data/aurora.img` so Notes, Settings, Spaces, and PIN state persist across reboots.
+- Optional model volume: pass `AURORA_MODEL_IMG=/path/to/model.img sh run.sh` to attach a read-only signed model volume as the second `virtio-blk` device.
 
 ## 2. Included Native Applications & Features
 
