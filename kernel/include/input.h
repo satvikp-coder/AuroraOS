@@ -21,6 +21,12 @@
 #define SYN_DROPPED 3u
 #define ABS_X 0u
 #define ABS_Y 1u
+#define ABS_MT_SLOT 0x2fu
+#define ABS_MT_POSITION_X 0x35u
+#define ABS_MT_POSITION_Y 0x36u
+#define ABS_MT_TRACKING_ID 0x39u
+#define BTN_LEFT 0x110u
+#define BTN_TOUCH 0x14au
 #define KEY_ESC 1u
 #define KEY_BACKSPACE 14u
 #define KEY_TAB 15u
@@ -39,7 +45,6 @@
 #define KEY_END 107u
 #define KEY_DOWN 108u
 #define KEY_DELETE 111u
-#define BTN_LEFT 0x110u
 #define INPUT_MAX_KEY 0x2ffu           /* codes above are ignored */
 
 #define MOD_SHIFT 1u
@@ -69,6 +74,8 @@ struct input_state {
     struct input_axis ax[2];
     int32_t raw[2], px, py;
     uint8_t have_raw[2], pending_move, button;
+    uint8_t mt_slot;
+    int32_t mt_tracking_id;
     uint8_t held[(INPUT_MAX_KEY + 8u) / 8u];   /* bitmap of keys currently down */
     uint16_t mods;
     struct input_event q[INPUT_QUEUE_LEN];
