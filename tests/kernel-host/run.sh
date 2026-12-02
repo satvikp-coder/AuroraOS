@@ -192,3 +192,5 @@ cc $CFLAGS -o "$OUT/jadard_touch_test" "$ROOT/tests/kernel-host/jadard_touch_tes
 "$OUT/jadard_touch_test"
 cc $CFLAGS -o "$OUT/msdc0_test" "$ROOT/tests/kernel-host/msdc0_test.c" "$ROOT/kernel/drivers/msdc0.c"
 "$OUT/msdc0_test"
+cc $CFLAGS -o "$OUT/notif_test" "$ROOT/tests/kernel-host/notif_test.c" "$ROOT/kernel/ui/notif.c"
+"$OUT/notif_test"
