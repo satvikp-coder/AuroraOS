@@ -231,6 +231,7 @@ private fun ActionPlanCard(plan: ActionPlan) {
         plan.steps.forEach { step ->
             val statusColor = when (step.status) {
                 StepStatus.SUCCEEDED -> AuroraColors.OkGreen
+                StepStatus.HANDED_OFF -> AuroraColors.AuroraBlue
                 StepStatus.FAILED -> AuroraColors.DangerRed
                 StepStatus.CANCELLED -> AuroraColors.WarnAmber
                 else -> AuroraColors.AuroraBlue

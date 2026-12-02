@@ -46,7 +46,11 @@ class VoiceSessionController(
         state = VoiceState.LISTENING
         val transcript = try {
             stt.recognizeOnce()
-        } catch (t: Throwable) {
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            stt.cancel()
+            state = VoiceState.IDLE
+            throw ce
+        } catch (t: Exception) {
             state = VoiceState.ERROR
             lastError = t.message ?: "Speech recognition failed"
             return null

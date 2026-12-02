@@ -14,6 +14,7 @@ enum class StepStatus {
     PENDING,
     AWAITING_CONFIRMATION,
     RUNNING,
+    HANDED_OFF,
     SUCCEEDED,
     FAILED,
     CANCELLED,

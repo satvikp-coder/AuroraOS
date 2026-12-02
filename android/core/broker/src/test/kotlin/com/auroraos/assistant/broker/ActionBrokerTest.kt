@@ -70,10 +70,34 @@ class ActionBrokerTest {
     }
 
     @Test
-    fun `unsupported tools send_email and create_reminder are rejected`() {
+    fun `unsupported tools send_email, create_reminder, and read_authorized_file are rejected`() {
         val broker = ActionBroker(okExecutor)
         assertFalse(broker.validateCall(ToolCall("1", "send_email", mapOf("to" to "a@b.com", "subject" to "Hi", "body" to "Test"))).valid)
         assertFalse(broker.validateCall(ToolCall("2", "create_reminder", mapOf("title" to "Call"))).valid)
+        assertFalse(broker.validateCall(ToolCall("3", "read_authorized_file", mapOf("uri" to "content://doc/1"))).valid)
+    }
+
+    @Test
+    fun `default permissionChecker fails closed for tools requiring permissions`() = runTest {
+        val broker = ActionBroker(okExecutor)
+        val plan = TaskPlanner.planFromCommand("Set a timer for 2 minutes")
+        val res = broker.executePlan(plan, confirmStep = { true })
+        assertEquals(StepStatus.FAILED, res.steps[0].status)
+    }
+
+    @Test
+    fun `Maps NL routing and HANDED_OFF outcome map to StepStatus HANDED_OFF`() = runTest {
+        val handoffExec = object : ToolExecutor {
+            override suspend fun execute(call: ToolCall) = ToolResult(
+                call.id, call.toolName, success = true, verified = true,
+                message = "Handed off", outcome = com.auroraos.assistant.model.ExecutionOutcome.HANDED_OFF
+            )
+        }
+        val broker = ActionBroker(handoffExec)
+        val plan = TaskPlanner.planFromCommand("Open Google Maps and find coffee")
+        assertEquals("open_maps", plan.steps[0].call.toolName)
+        val res = broker.executePlan(plan, confirmStep = { true })
+        assertEquals(StepStatus.HANDED_OFF, res.steps[0].status)
     }
 
     @Test

@@ -1,6 +1,8 @@
 package com.auroraos.assistant.voice
 
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -90,5 +92,36 @@ class VoiceControllerTest {
         assertEquals(false, ctrl.speakResponse("Opening Settings"))
         ctrl.cancelAll()
         assertEquals(VoiceState.IDLE, ctrl.state)
+    }
+
+    @Test
+    fun `coroutine cancellation propagates, cancels recognizer, and recovers for next session`() = runTest {
+        var cancelled = false
+        var calls = 0
+        val ctrl = VoiceSessionController(
+            stt = object : SpeechToTextEngine {
+                override val isAvailable = true
+                override suspend fun recognizeOnce(): String? {
+                    calls++
+                    if (calls == 1) kotlinx.coroutines.awaitCancellation()
+                    return "Open Maps"
+                }
+                override fun cancel() { cancelled = true }
+            },
+            tts = object : TextToSpeechEngine {
+                override val isAvailable = true
+                override suspend fun speak(text: String) = true
+                override fun stop() {}
+            },
+            hasMicPermission = { true }
+        )
+        val job = launch { ctrl.startPushToTalk() }
+        yield()
+        job.cancel()
+        job.join()
+        assertTrue(job.isCancelled)
+        assertTrue(cancelled)
+        assertEquals(VoiceState.IDLE, ctrl.state)
+        assertEquals("Open Maps", ctrl.startPushToTalk())
     }
 }

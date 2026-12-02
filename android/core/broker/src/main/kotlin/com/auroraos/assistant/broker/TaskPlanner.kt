@@ -86,6 +86,20 @@ object TaskPlanner {
                 )
             }
 
+            lower.contains("maps") || lower.startsWith("directions to ") || lower.startsWith("navigate to ") -> {
+                val q = trimmed
+                    .replace(Regex("""(?i)^(open\s+(google\s+)?maps(\s+and\s+(search|find))?|directions\s+to|navigate\s+to)\s*"""), "")
+                    .trim()
+                    .ifEmpty { "Maps" }
+                addStep("open_maps", mapOf("query" to q), "Open Maps for '$q'", "Maps")
+                return ActionPlan(
+                    planId = UUID.randomUUID().toString(),
+                    userCommand = trimmed,
+                    understoodIntent = "Open Maps workflow",
+                    steps = steps
+                )
+            }
+
             lower.contains("settings") || lower.contains("wi-fi") || lower.contains("wifi") || lower.contains("bluetooth") -> {
                 val section = when {
                     lower.contains("wi-fi") || lower.contains("wifi") -> "wifi"

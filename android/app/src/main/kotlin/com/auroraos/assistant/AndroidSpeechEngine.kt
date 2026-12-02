@@ -84,16 +84,20 @@ class AndroidTextToSpeechEngine(context: Context) : TextToSpeechEngine {
     override val isAvailable: Boolean
         get() {
             if (!ready) return false
-            val v = tts.voice
-            return v == null || !v.isNetworkConnectionRequired
+            val local = tts.voices?.firstOrNull {
+                !it.isNetworkConnectionRequired && it.locale.language == Locale.getDefault().language
+            } ?: tts.voices?.firstOrNull { !it.isNetworkConnectionRequired }
+            return local != null
         }
 
     override suspend fun speak(text: String): Boolean {
-        if (!isAvailable || text.isBlank()) return false
+        if (!ready || text.isBlank()) return false
         tts.language = Locale.getDefault()
-        val localVoice = tts.voices?.firstOrNull { !it.isNetworkConnectionRequired && it.locale.language == Locale.getDefault().language }
-        if (localVoice != null) tts.voice = localVoice
-        if (tts.voice?.isNetworkConnectionRequired == true) return false
+        val localVoice = tts.voices?.firstOrNull {
+            !it.isNetworkConnectionRequired && it.locale.language == Locale.getDefault().language
+        } ?: tts.voices?.firstOrNull { !it.isNetworkConnectionRequired } ?: return false
+        tts.voice = localVoice
+        if (tts.voice?.isNetworkConnectionRequired != false) return false
         return tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "aurora_tts") == TextToSpeech.SUCCESS
     }
 

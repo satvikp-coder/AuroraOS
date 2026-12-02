@@ -158,9 +158,12 @@ class MainActivity : ComponentActivity() {
                     if (idx >= 0) messages[idx] = messages[idx].copy(plan = updated)
                 }
             )
-            val finalStatus = if (finalPlan.isCancelled) StepStatus.CANCELLED
-            else if (finalPlan.steps.all { it.status == StepStatus.SUCCEEDED }) StepStatus.SUCCEEDED
-            else StepStatus.FAILED
+            val finalStatus = when {
+                finalPlan.isCancelled -> StepStatus.CANCELLED
+                finalPlan.steps.all { it.status == StepStatus.SUCCEEDED } -> StepStatus.SUCCEEDED
+                finalPlan.steps.all { it.status == StepStatus.SUCCEEDED || it.status == StepStatus.HANDED_OFF } -> StepStatus.HANDED_OFF
+                else -> StepStatus.FAILED
+            }
             history.add(
                 0,
                 TaskHistoryEntry(

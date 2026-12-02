@@ -23,7 +23,7 @@ data class ValidationResult(
 
 class ActionBroker(
     private val executor: ToolExecutor,
-    private val permissionChecker: (List<String>) -> Boolean = { true },
+    private val permissionChecker: (List<String>) -> Boolean = { false },
     private val accessibilityEnabled: () -> Boolean = { false }
 ) {
     fun validateCall(call: ToolCall, fromUntrustedContent: Boolean = false): ValidationResult {
@@ -183,7 +183,11 @@ class ActionBroker(
                 throw ce
             }
 
-            val finalStatus = if (res.success && res.verified) StepStatus.SUCCEEDED else StepStatus.FAILED
+            val finalStatus = when {
+                !res.success || !res.verified -> StepStatus.FAILED
+                res.outcome == com.auroraos.assistant.model.ExecutionOutcome.HANDED_OFF -> StepStatus.HANDED_OFF
+                else -> StepStatus.SUCCEEDED
+            }
             updatedSteps[i] = step.copy(status = finalStatus, result = res)
             plan = plan.copy(steps = updatedSteps.toList())
             onUpdate(plan)
