@@ -44,6 +44,10 @@ class ActionBrokerTest {
         assertEquals(1, plan.steps.size)
         assertEquals("draft_email", plan.steps[0].call.toolName)
         assertFalse(plan.steps[0].call.arguments.containsKey("to"))
+        assertEquals("Request for Extension", plan.steps[0].call.arguments["subject"])
+        val body = plan.steps[0].call.arguments["body"].orEmpty()
+        assertTrue(body.startsWith("Dear Programme Office,"))
+        assertFalse(body.lowercase().contains("write an email"))
 
         val result = broker.executePlan(plan, confirmStep = { true })
         assertEquals(StepStatus.SUCCEEDED, result.steps[0].status)

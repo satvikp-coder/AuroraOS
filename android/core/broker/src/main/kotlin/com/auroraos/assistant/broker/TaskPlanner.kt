@@ -56,15 +56,13 @@ object TaskPlanner {
             }
 
             lower.contains("email") || lower.contains("mail") -> {
-                val recipient = EMAIL_REGEX.find(trimmed)?.value ?: ""
-                val subject = if (lower.contains("extension")) "Request for Extension" else "Draft from Aurora"
-                val body = "Hello,\n\nRegarding: $trimmed\n\nBest regards,"
+                val (to, subject, body) = composeEmailDraft(trimmed)
                 val args = buildMap {
-                    if (recipient.isNotEmpty()) put("to", recipient)
+                    if (to.isNotEmpty()) put("to", to)
                     put("subject", subject)
                     put("body", body)
                 }
-                addStep("draft_email", args, "Draft email in mail app (review before sending)", "Email")
+                addStep("draft_email", args, "Draft email: $subject", "Email")
                 return ActionPlan(
                     planId = UUID.randomUUID().toString(),
                     userCommand = trimmed,
@@ -165,5 +163,47 @@ object TaskPlanner {
                 )
             }
         }
+    }
+
+    private fun composeEmailDraft(command: String): Triple<String, String, String> {
+        val to = EMAIL_REGEX.find(command)?.value ?: ""
+        val lower = command.lowercase()
+
+        val recipientRole = Regex("""\bto\s+(?:the\s+|my\s+)?([a-zA-Z][a-zA-Z\s]{1,30}?)(?=\s+(?:about|asking|regarding|for|to|that|$))""", RegexOption.IGNORE_CASE)
+            .find(command)?.groupValues?.get(1)?.trim()
+            ?.takeIf { !it.contains("@") && it.lowercase() !in setOf("me", "send", "write", "draft") }
+
+        val salutation = if (!recipientRole.isNullOrBlank()) {
+            val titled = recipientRole.split(" ").joinToString(" ") { w ->
+                w.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+            }
+            "Dear $titled,"
+        } else {
+            "Hello,"
+        }
+
+        val topic = command
+            .replace(EMAIL_REGEX, "")
+            .replace(Regex("""(?i)\b(write|draft|compose|send|create|an|a|email|mail|please|to\s+(?:the\s+|my\s+)?[a-zA-Z\s]{1,30}?(?=\s+(?:about|asking|regarding|for|$)))\b"""), " ")
+            .replace(Regex("""(?i)^\s*(about|regarding|asking\s+for|for|that)\s+"""), "")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+
+        val (subject, bodyParagraph) = when {
+            lower.contains("extension") -> "Request for Extension" to
+                "I am writing to respectfully request an extension for my upcoming submission. Please let me know if any additional details are needed."
+            lower.contains("leave") || lower.contains("absent") || lower.contains("sick") -> "Leave Request" to
+                "I am writing to inform you that I will need to take leave. I will ensure any pending work is covered and follow up upon my return."
+            lower.contains("meeting") || lower.contains("schedule") || lower.contains("appointment") -> "Meeting Request" to
+                "I would like to schedule a brief meeting at your convenience. Please let me know what time works best for you."
+            topic.isNotBlank() -> topic.take(60) to
+                "I am writing regarding $topic. Please let me know your thoughts or next steps at your convenience."
+            else -> "Follow-Up" to
+                "I am writing to follow up with you. Please let me know if there is anything you need from my side."
+        }
+
+        val body = "$salutation\n\n$bodyParagraph\n\nBest regards,"
+        return Triple(to, subject, body)
     }
 }
