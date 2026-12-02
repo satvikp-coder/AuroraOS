@@ -125,13 +125,21 @@ object TaskPlanner {
                 )
             }
 
-            lower.startsWith("search ") || lower.contains("search the web") -> {
-                val q = trimmed.replace(Regex("""(?i)^search(\s+the\s+web)?(\s+for)?\s*"""), "").trim().ifEmpty { trimmed }
+            lower.startsWith("search ") || lower.contains("search the web") ||
+                (lower.contains("chrome") && lower.contains("search")) -> {
+                val q = trimmed
+                    .replace(Regex("""(?i)\b(open|launch|chrome|and|search|the|web|for)\b"""), " ")
+                    .replace(Regex("""\s+"""), " ")
+                    .trim()
+                    .ifEmpty { trimmed }
+                if (lower.contains("chrome")) {
+                    addStep("open_app", mapOf("app_name" to "Chrome"), "Open Chrome", "Chrome")
+                }
                 addStep("web_search", mapOf("query" to q, "browser" to "Chrome"), "Search web for '$q'", "Chrome")
                 return ActionPlan(
                     planId = UUID.randomUUID().toString(),
                     userCommand = trimmed,
-                    understoodIntent = "Web search in browser",
+                    understoodIntent = "Web search in Chrome",
                     steps = steps
                 )
             }

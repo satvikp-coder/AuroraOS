@@ -63,6 +63,7 @@ fun AuroraAssistantApp(
                         AuroraTab.ASSISTANT -> AssistantPane(
                             messages = messages,
                             isExecuting = isExecuting,
+                            onQuickPrompt = onSendCommand,
                             onCancelExecution = onCancelExecution,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -159,6 +160,7 @@ private fun TopHeader(
 private fun AssistantPane(
     messages: List<ChatMessage>,
     isExecuting: Boolean,
+    onQuickPrompt: (String) -> Unit,
     onCancelExecution: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -169,13 +171,31 @@ private fun AssistantPane(
     ) {
         if (messages.isEmpty()) {
             item {
-                Column(modifier = Modifier.fillMaxWidth().auroraGlassCard().padding(16.dp)) {
-                    Text("Aurora Personal AI Assistant", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(6.dp))
+                Column(
+                    modifier = Modifier.fillMaxWidth().auroraGlassCard().padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Aurora Personal AI Assistant", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AuroraColors.AuroraTeal)
                     Text(
-                        "Try: \"Open Chrome\", \"Search YouTube for ARM64\", \"Write an email asking for an extension\", or \"Set a timer for 5 minutes\".",
+                        "Speak or type a multi-step command. Tap a quick action below to try:",
                         style = MaterialTheme.typography.bodyMedium
                     )
+                    val quickPrompts = listOf(
+                        "Open Chrome and search hello",
+                        "Search YouTube for ARM64",
+                        "Open Google Maps and find coffee",
+                        "Set a timer for 5 minutes",
+                        "Write an email asking for an extension"
+                    )
+                    quickPrompts.forEach { prompt ->
+                        OutlinedButton(
+                            onClick = { onQuickPrompt(prompt) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(prompt, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
                 }
             }
         }

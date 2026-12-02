@@ -101,6 +101,18 @@ class ActionBrokerTest {
     }
 
     @Test
+    fun `open chrome and search hello plans both open_app and web_search`() = runTest {
+        val broker = ActionBroker(okExecutor)
+        val plan = TaskPlanner.planFromCommand("open chrome and search hello")
+        assertEquals(2, plan.steps.size)
+        assertEquals("open_app", plan.steps[0].call.toolName)
+        assertEquals("web_search", plan.steps[1].call.toolName)
+        assertEquals("hello", plan.steps[1].call.arguments["query"])
+        val res = broker.executePlan(plan, confirmStep = { true })
+        assertTrue(res.steps.all { it.status == StepStatus.SUCCEEDED })
+    }
+
+    @Test
     fun `unsafe URL schemes and arbitrary tools are rejected`() {
         val broker = ActionBroker(okExecutor)
         assertFalse(broker.validateCall(ToolCall("1", "open_url", mapOf("url" to "file:///etc/passwd"))).valid)
