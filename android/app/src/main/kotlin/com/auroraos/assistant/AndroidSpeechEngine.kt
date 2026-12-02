@@ -8,6 +8,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.util.Log
 import com.auroraos.assistant.voice.SpeechToTextEngine
 import com.auroraos.assistant.voice.TextToSpeechEngine
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -55,9 +56,16 @@ class AndroidSpeechToTextEngine(private val context: Context) : SpeechToTextEngi
             override fun onPartialResults(partialResults: Bundle?) {}
             override fun onEvent(eventType: Int, params: Bundle?) {}
             override fun onError(error: Int) {
+                Log.w("AuroraSpeech", "SpeechRecognizer onError=$error (useOnDevice=$useOnDevice)")
                 sr.destroy()
                 if (recognizer === sr) recognizer = null
-                if (cont.isActive) cont.resume(null)
+                if (cont.isActive) {
+                    if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                        cont.resume(null)
+                    } else {
+                        cont.resumeWith(Result.failure(IllegalStateException("Speech recognizer error code $error")))
+                    }
+                }
             }
             override fun onResults(results: Bundle?) {
                 val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
