@@ -64,4 +64,31 @@ class VoiceControllerTest {
         assertTrue(ctrl.speakResponse("Opening YouTube"))
         assertEquals(VoiceState.IDLE, ctrl.state)
     }
+
+    @Test
+    fun `repeated recognition sessions and cancellation recover cleanly`() = runTest {
+        var calls = 0
+        val ctrl = VoiceSessionController(
+            stt = object : SpeechToTextEngine {
+                override val isAvailable = true
+                override suspend fun recognizeOnce(): String? {
+                    calls++
+                    return if (calls == 1) null else "Open Settings"
+                }
+                override fun cancel() {}
+            },
+            tts = object : TextToSpeechEngine {
+                override val isAvailable = false
+                override suspend fun speak(text: String) = false
+                override fun stop() {}
+            },
+            hasMicPermission = { true }
+        )
+        assertNull(ctrl.startPushToTalk())
+        assertEquals(VoiceState.IDLE, ctrl.state)
+        assertEquals("Open Settings", ctrl.startPushToTalk())
+        assertEquals(false, ctrl.speakResponse("Opening Settings"))
+        ctrl.cancelAll()
+        assertEquals(VoiceState.IDLE, ctrl.state)
+    }
 }

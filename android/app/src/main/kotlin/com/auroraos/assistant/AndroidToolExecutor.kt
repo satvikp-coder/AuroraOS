@@ -21,6 +21,7 @@ class AndroidToolExecutor(private val context: Context) : ToolExecutor {
             "draft_email" -> draftEmail(call)
             "create_timer" -> createTimer(call)
             "open_settings" -> openSettings(call)
+            "open_maps" -> openMaps(call)
             "read_authorized_file" -> readAuthorizedFile(call)
             "accessibility_action" -> accessibilityAction(call)
             else -> ToolResult(call.id, call.toolName, success = false, verified = false, message = "Unsupported tool: ${call.toolName}")
@@ -123,6 +124,13 @@ class AndroidToolExecutor(private val context: Context) : ToolExecutor {
         return startVerified(call, intent, "Opened Android $section settings.", requiresUser = true)
     }
 
+    private fun openMaps(call: ToolCall): ToolResult {
+        val q = call.arguments["query"] ?: return fail(call, "Missing query")
+        val uri = Uri.parse("geo:0,0?q=${Uri.encode(q)}")
+        val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return startVerified(call, intent, "Handed off '$q' to Maps.", requiresUser = true)
+    }
+
     private fun readAuthorizedFile(call: ToolCall): ToolResult {
         val uriStr = call.arguments["uri"] ?: return fail(call, "Missing uri")
         val text = context.contentResolver.openInputStream(Uri.parse(uriStr))?.bufferedReader()?.use {
@@ -152,7 +160,15 @@ class AndroidToolExecutor(private val context: Context) : ToolExecutor {
                 intent.setPackage(null)
             }
             context.startActivity(intent)
-            ToolResult(call.id, call.toolName, success = true, verified = true, message = okMsg, requiresUserInteraction = requiresUser)
+            ToolResult(
+                callId = call.id,
+                toolName = call.toolName,
+                success = true,
+                verified = true,
+                message = okMsg,
+                requiresUserInteraction = requiresUser,
+                outcome = com.auroraos.assistant.model.ExecutionOutcome.HANDED_OFF
+            )
         } catch (t: Throwable) {
             fail(call, "Failed to launch target: ${t.message ?: "no handler"}")
         }

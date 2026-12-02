@@ -119,6 +119,13 @@ object ToolRegistry {
             requiresConfirmation = false
         ),
         ToolDefinition(
+            name = "open_maps",
+            description = "Open Maps to search or navigate to a location.",
+            args = listOf(ArgSpec("query", required = true, maxLength = 256)),
+            riskLevel = RiskLevel.LOW,
+            requiresConfirmation = false
+        ),
+        ToolDefinition(
             name = "read_authorized_file",
             description = "Read a user-selected document via Storage Access Framework content URI.",
             args = listOf(ArgSpec("uri", required = true, maxLength = 2048)),
