@@ -1431,15 +1431,15 @@ static void pin_lock_scaled(struct shell *sh, const struct geo *g)
     if (d) { d->border_w = 2; d->border = P->focus; }
     int32_t iy = y + 16, iw = w - 32;
     struct fnt f18 = pick_font(18, sh->text_pct), f14 = pick_font(14, sh->text_pct);
-    int32_t th = lh_of(f18, 1) + 4;
+    int32_t th = lines_for(f18, 1, "AuroraOS Locked", iw) * lh_of(f18, 1) + 4;
     struct ui_widget *t = add(sh, x + 16, iy, iw, th, 0, UI_LAYER_MODAL, UI_LABEL, "AuroraOS Locked", P->surface, 0xF702u, SOLID);
-    if (t) { t->font_size = f18.size; t->mag = f18.mag; t->bold = 1; t->ink = P->ink; }
+    if (t) { t->font_size = f18.size; t->mag = f18.mag; t->bold = 1; t->wrap = 1; t->ink = P->ink; }
     iy += th + 8;
     if (sh->pin.state == PIN_STATE_UNAVAILABLE) {
-        int32_t mh = lh_of(f14, 0) + 4;
+        int32_t mh = lines_for(f14, 0, sh->pin_msg, iw) * lh_of(f14, 0) + 4;
         struct ui_widget *msg = add(sh, x + 16, iy, iw, mh, 0, UI_LAYER_MODAL, UI_LABEL,
                                     sh->pin_msg, P->surface, 0xF704u, SOLID);
-        if (msg) { msg->font_size = f14.size; msg->mag = f14.mag; msg->ink = P->ink; }
+        if (msg) { msg->font_size = f14.size; msg->mag = f14.mag; msg->wrap = 1; msg->ink = P->ink; }
         if (d) d->c.h = iy + mh + 16 - y;
         return;
     }
@@ -1450,9 +1450,10 @@ static void pin_lock_scaled(struct shell *sh, const struct geo *g)
     struct ui_widget *df = add(sh, x + 16, iy, iw, dh, 8, UI_LAYER_MODAL, UI_LABEL, dots, P->canvas, 0xF703u, SOLID);
     if (df) { df->font_size = f14.size; df->mag = f14.mag; df->ink = P->ink; df->border_w = 1; df->border = P->border; }
     iy += dh + 8;
-    int32_t mh = lh_of(f14, 0) + 4;
-    struct ui_widget *ml = add(sh, x + 16, iy, iw, mh, 0, UI_LAYER_MODAL, UI_LABEL, sh->pin_msg[0] ? sh->pin_msg : "Enter PIN to unlock", P->surface, 0xF704u, SOLID);
-    if (ml) { ml->font_size = f14.size; ml->mag = f14.mag; ml->ink = P->muted; }
+    const char *pmsg = sh->pin_msg[0] ? sh->pin_msg : "Enter PIN to unlock";
+    int32_t mh = lines_for(f14, 0, pmsg, iw) * lh_of(f14, 0) + 4;
+    struct ui_widget *ml = add(sh, x + 16, iy, iw, mh, 0, UI_LAYER_MODAL, UI_LABEL, pmsg, P->surface, 0xF704u, SOLID);
+    if (ml) { ml->font_size = f14.size; ml->mag = f14.mag; ml->wrap = 1; ml->ink = P->muted; }
     iy += mh + 12;
     int32_t bw = 180 < iw ? 180 : iw;
     int32_t bh = sb(sh, x + (w - bw) / 2, iy, bw, 48, "Unlock", SID_PIN_UNLOCK, 1, UI_LAYER_MODAL);
@@ -1469,13 +1470,13 @@ static void mic_prompt_scaled(struct shell *sh, const struct geo *g)
     if (d) { d->border_w = 2; d->border = P->focus; }
     int32_t iy = y + 16, iw = w - 32;
     struct fnt f18 = pick_font(18, sh->text_pct), f14 = pick_font(14, sh->text_pct);
-    int32_t th = lh_of(f18, 1) + 4;
+    int32_t th = lines_for(f18, 1, "Microphone Permission", iw) * lh_of(f18, 1) + 4;
     struct ui_widget *t = add(sh, x + 16, iy, iw, th, 0, UI_LAYER_MODAL, UI_LABEL, "Microphone Permission", P->surface, 0xF712u, SOLID);
-    if (t) { t->font_size = f18.size; t->mag = f18.mag; t->bold = 1; t->ink = P->ink; }
+    if (t) { t->font_size = f18.size; t->mag = f18.mag; t->bold = 1; t->wrap = 1; t->ink = P->ink; }
     iy += th + 8;
-    int32_t mh = lh_of(f14, 0) + 4;
+    int32_t mh = lines_for(f14, 0, sh->mic_req_line, iw) * lh_of(f14, 0) + 4;
     struct ui_widget *ml = add(sh, x + 16, iy, iw, mh, 0, UI_LAYER_MODAL, UI_LABEL, sh->mic_req_line, P->surface, 0xF713u, SOLID);
-    if (ml) { ml->font_size = f14.size; ml->mag = f14.mag; ml->ink = P->ink; }
+    if (ml) { ml->font_size = f14.size; ml->mag = f14.mag; ml->wrap = 1; ml->ink = P->ink; }
     iy += mh + 12;
     int32_t bw = (iw - 12) / 2; if (bw > 180) bw = 180;
     int32_t bh = sb(sh, x + 16, iy, bw, 48, "Deny", SID_MIC_DENY, 1, UI_LAYER_MODAL);
@@ -1552,7 +1553,7 @@ static void build(struct shell *sh)
     uint32_t keep = SHELL_NONE;
     if (sh->fx.focus >= 0 && (uint32_t)sh->fx.focus < sh->n) keep = sh->c[sh->fx.focus].id;
     sh->n = 0;
-    if (sh->text_pct != 100) build_scaled(sh);
+    if (sh->text_pct != 100 || sh->width != 1024 || sh->height != 768) build_scaled(sh);
     else {
     struct ui_widget *h = add(sh, 0, 0, (int32_t)sh->width, 64, 0, UI_LAYER_CONTENT, UI_PANEL, 0, PAL(sh)->surface, 0xF300u, SOLID);
     (void)h;

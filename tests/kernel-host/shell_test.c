@@ -481,22 +481,53 @@ int main(void)
     /* Portrait 720x1600 layout (Galaxy F04 SM-E045F display geometry) */
     uint8_t *pbase = malloc(720u * 1600u * 4u);
     struct gfx_surface PS = { pbase, 720u * 1600u * 4u, 720, 1600, 720u * 4u, GFX_FMT_XRGB8888 };
-    shell_init(&sh, 720, 1600);
-    shell_set_text_scale(&sh, 150);
-    int pbounds = 1;
-    CHECK("portrait 720x1600 Home draws cleanly", shell_draw(&sh, &PS) == GFX_OK);
-    for (uint32_t i = 0; i < sh.n; i++) {
-        if (sh.w[i].c.x < 0 || sh.w[i].c.y < 0 ||
-            sh.w[i].c.x + sh.w[i].c.w > 720 || sh.w[i].c.y + sh.w[i].c.h > 1600) {
-            pbounds = 0;
+    static const enum shell_screen PSCREENS[] = {
+        SCR_HOME, SCR_SPACES, SCR_SETTINGS, SCR_PAGES, SCR_AURA, SCR_CLOCK, SCR_TRAIL, SCR_HOLD, SCR_INDEX
+    };
+    static const uint16_t PSCALES[] = { 100, 150 };
+    int all_screens_ok = 1;
+    for (unsigned si = 0; si < sizeof PSCALES / sizeof PSCALES[0]; si++) {
+        shell_init(&sh, 720, 1600);
+        shell_set_text_scale(&sh, PSCALES[si]);
+        for (unsigned k = 0; k < sizeof PSCREENS / sizeof PSCREENS[0]; k++) {
+            shell_go(&sh, PSCREENS[k]);
+            if (shell_draw(&sh, &PS) != GFX_OK || sh.n <= 5) { all_screens_ok = 0; continue; }
+            int32_t dock_y = 1600;
+            for (uint32_t i = 0; i < sh.n; i++) {
+                if (sh.w[i].c.layer == UI_LAYER_DOCK && sh.w[i].c.y < dock_y) dock_y = sh.w[i].c.y;
+                if (sh.w[i].c.x < 0 || sh.w[i].c.y < 0 ||
+                    sh.w[i].c.x + sh.w[i].c.w > 720 || sh.w[i].c.y + sh.w[i].c.h > 1600) {
+                    all_screens_ok = 0;
+                }
+            }
+            for (uint32_t i = 0; i < sh.n; i++) {
+                if (sh.w[i].c.layer == UI_LAYER_CONTENT && sh.w[i].c.y + sh.w[i].c.h > dock_y) {
+                    all_screens_ok = 0;
+                }
+            }
         }
     }
-    CHECK("portrait 720x1600 all widgets within bounds at 150% scale", pbounds && sh.n > 10);
+    CHECK("portrait 720x1600 all 9 screens within bounds and clear of dock at 100% and 150%", all_screens_ok);
+    shell_init(&sh, 720, 1600);
+    shell_set_text_scale(&sh, 150);
     int i_space = shell_find(&sh, SID_CHANGE_SPACE), i_app = shell_find(&sh, SID_APP_SETTINGS);
     CHECK("portrait 720x1600 Home stacks Space and App cards vertically without overlap",
           i_space >= 0 && i_app >= 0 && sh.w[i_app].c.y > sh.w[i_space].c.y + sh.w[i_space].c.h);
-    shell_go(&sh, SCR_AURA);
-    CHECK("portrait 720x1600 Aura screen draws cleanly", shell_draw(&sh, &PS) == GFX_OK);
+
+    /* Portrait 720x1600 modals (About, Held sheet, Mic prompt, PIN lock) */
+    int modals_ok = 1;
+    click(SID_ABOUT);
+    if (shell_draw(&sh, &PS) != GFX_OK) modals_ok = 0;
+    for (uint32_t i = 0; i < sh.n; i++) if (sh.w[i].c.x < 0 || sh.w[i].c.y < 0 || sh.w[i].c.x + sh.w[i].c.w > 720 || sh.w[i].c.y + sh.w[i].c.h > 1600) modals_ok = 0;
+    shell_handle(&sh, &((struct input_event){ .kind = IN_KEY_DOWN, .key = KEY_ESC }));
+    shell_mic_prompt_open(&sh, 701, 8, 1, "AuraVoiceAssistantLongName");
+    if (shell_draw(&sh, &PS) != GFX_OK) modals_ok = 0;
+    for (uint32_t i = 0; i < sh.n; i++) if (sh.w[i].c.x < 0 || sh.w[i].c.y < 0 || sh.w[i].c.x + sh.w[i].c.w > 720 || sh.w[i].c.y + sh.w[i].c.h > 1600) modals_ok = 0;
+    shell_pin_set(&sh, pin_salt, "2468", 4);
+    shell_pin_lock(&sh);
+    if (shell_draw(&sh, &PS) != GFX_OK) modals_ok = 0;
+    for (uint32_t i = 0; i < sh.n; i++) if (sh.w[i].c.x < 0 || sh.w[i].c.y < 0 || sh.w[i].c.x + sh.w[i].c.w > 720 || sh.w[i].c.y + sh.w[i].c.h > 1600) modals_ok = 0;
+    CHECK("portrait 720x1600 modals (About, Mic, PIN) draw within bounds at 150%", modals_ok);
     free(pbase);
 
     printf("shell: %d passed, %d failed\n", passed, failed);
