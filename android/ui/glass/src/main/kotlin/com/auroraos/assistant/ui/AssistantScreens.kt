@@ -1,0 +1,402 @@
+package com.auroraos.assistant.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.auroraos.assistant.model.*
+
+enum class AuroraTab { ASSISTANT, HISTORY, SETTINGS }
+
+@Composable
+fun AuroraAssistantApp(
+    messages: List<ChatMessage>,
+    history: List<TaskHistoryEntry>,
+    settings: AssistantSettings,
+    pendingConfirmation: PlannedStep?,
+    micListening: Boolean,
+    isExecuting: Boolean,
+    onSendCommand: (String) -> Unit,
+    onToggleVoice: () -> Unit,
+    onCancelExecution: () -> Unit,
+    onConfirmStep: (Boolean) -> Unit,
+    onUpdateSettings: (AssistantSettings) -> Unit,
+    onClearHistory: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit
+) {
+    var tab by remember { mutableStateOf(AuroraTab.ASSISTANT) }
+    var input by remember { mutableStateOf("") }
+
+    AuroraGlassTheme(darkTheme = settings.darkTheme) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(auroraBackdropBrush(settings.darkTheme))
+                .systemBarsPadding()
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                TopHeader(
+                    currentTab = tab,
+                    micListening = micListening,
+                    onSelectTab = { tab = it }
+                )
+
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    when (tab) {
+                        AuroraTab.ASSISTANT -> AssistantPane(
+                            messages = messages,
+                            isExecuting = isExecuting,
+                            onCancelExecution = onCancelExecution,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        AuroraTab.HISTORY -> HistoryPane(
+                            history = history,
+                            onClearHistory = onClearHistory,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        AuroraTab.SETTINGS -> SettingsPane(
+                            settings = settings,
+                            onUpdateSettings = onUpdateSettings,
+                            onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+
+                if (tab == AuroraTab.ASSISTANT) {
+                    CommandBar(
+                        input = input,
+                        micListening = micListening,
+                        isExecuting = isExecuting,
+                        onInputChange = { input = it },
+                        onSend = {
+                            if (input.isNotBlank()) {
+                                onSendCommand(input.trim())
+                                input = ""
+                            }
+                        },
+                        onToggleVoice = onToggleVoice,
+                        onCancel = onCancelExecution
+                    )
+                }
+            }
+
+            if (pendingConfirmation != null) {
+                ConfirmationDialog(
+                    step = pendingConfirmation,
+                    onDecision = onConfirmStep
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopHeader(
+    currentTab: AuroraTab,
+    micListening: Boolean,
+    onSelectTab: (AuroraTab) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column {
+            Text(
+                text = "Aurora",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = AuroraColors.AuroraTeal
+            )
+            if (micListening) {
+                Text(
+                    text = "Mic: Listening",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AuroraColors.WarnAmber
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = currentTab == AuroraTab.ASSISTANT,
+                onClick = { onSelectTab(AuroraTab.ASSISTANT) },
+                label = { Text("Assistant") }
+            )
+            IconButton(onClick = { onSelectTab(AuroraTab.HISTORY) }) {
+                Icon(Icons.Default.History, contentDescription = "History")
+            }
+            IconButton(onClick = { onSelectTab(AuroraTab.SETTINGS) }) {
+                Icon(Icons.Default.Settings, contentDescription = "Settings")
+            }
+        }
+    }
+}
+
+@Composable
+private fun AssistantPane(
+    messages: List<ChatMessage>,
+    isExecuting: Boolean,
+    onCancelExecution: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyColumn(
+        modifier = modifier.padding(horizontal = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(vertical = 8.dp)
+    ) {
+        if (messages.isEmpty()) {
+            item {
+                Column(modifier = Modifier.fillMaxWidth().auroraGlassCard().padding(16.dp)) {
+                    Text("Aurora Personal AI Assistant", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Try: \"Open Chrome\", \"Search YouTube for ARM64\", \"Write an email asking for an extension\", or \"Set a timer for 5 minutes\".",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+        }
+        items(messages, key = { it.id }) { msg ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .auroraGlassCard()
+                    .padding(14.dp)
+            ) {
+                Text(
+                    text = if (msg.isUser) "You" else "Aurora",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (msg.isUser) AuroraColors.AuroraBlue else AuroraColors.AuroraTeal
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(msg.text, style = MaterialTheme.typography.bodyMedium)
+                msg.plan?.let { plan ->
+                    Spacer(Modifier.height(8.dp))
+                    ActionPlanCard(plan = plan)
+                }
+            }
+        }
+        if (isExecuting) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth().auroraGlassCard().padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Executing action plan...", style = MaterialTheme.typography.bodyMedium)
+                    TextButton(onClick = onCancelExecution) {
+                        Icon(Icons.Default.Close, contentDescription = "Cancel")
+                        Spacer(Modifier.width(4.dp))
+                        Text("Cancel")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionPlanCard(plan: ActionPlan) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0x33000000), RoundedCornerShape(12.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text("Plan: ${plan.understoodIntent}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+        plan.steps.forEach { step ->
+            val statusColor = when (step.status) {
+                StepStatus.SUCCEEDED -> AuroraColors.OkGreen
+                StepStatus.FAILED -> AuroraColors.DangerRed
+                StepStatus.CANCELLED -> AuroraColors.WarnAmber
+                else -> AuroraColors.AuroraBlue
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("${step.stepIndex + 1}. ${step.description}", style = MaterialTheme.typography.bodySmall)
+                    step.result?.message?.let { m ->
+                        Text(m, style = MaterialTheme.typography.labelSmall, color = statusColor)
+                    }
+                }
+                Text(step.status.name, style = MaterialTheme.typography.labelSmall, color = statusColor)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommandBar(
+    input: String,
+    micListening: Boolean,
+    isExecuting: Boolean,
+    onInputChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onToggleVoice: () -> Unit,
+    onCancel: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(12.dp)
+            .auroraGlassCard()
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = onToggleVoice) {
+            Icon(
+                Icons.Default.Mic,
+                contentDescription = "Voice",
+                tint = if (micListening) AuroraColors.WarnAmber else MaterialTheme.colorScheme.onSurface
+            )
+        }
+        OutlinedTextField(
+            value = input,
+            onValueChange = onInputChange,
+            modifier = Modifier.weight(1f),
+            placeholder = { Text("Ask Aurora to do something...") },
+            singleLine = true
+        )
+        if (isExecuting) {
+            IconButton(onClick = onCancel) {
+                Icon(Icons.Default.Close, contentDescription = "Cancel")
+            }
+        } else {
+            IconButton(onClick = onSend) {
+                Icon(Icons.Default.Send, contentDescription = "Send")
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryPane(
+    history: List<TaskHistoryEntry>,
+    onClearHistory: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier.padding(14.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Task History", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            TextButton(onClick = onClearHistory) { Text("Clear All") }
+        }
+        Spacer(Modifier.height(8.dp))
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(history, key = { it.planId }) { item ->
+                Column(modifier = Modifier.fillMaxWidth().auroraGlassCard().padding(12.dp)) {
+                    Text(item.userCommand, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                    Text("${item.finalStatus.name} — ${item.summary}", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsPane(
+    settings: AssistantSettings,
+    onUpdateSettings: (AssistantSettings) -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyColumn(
+        modifier = modifier.padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Text("Settings & Privacy", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        }
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth().auroraGlassCard().padding(14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Dark Glass Theme")
+                Switch(
+                    checked = settings.darkTheme,
+                    onCheckedChange = { onUpdateSettings(settings.copy(darkTheme = it)) }
+                )
+            }
+        }
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth().auroraGlassCard().padding(14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Offline-Only AI")
+                    Text("No cloud fallback; all reasoning stays local.", style = MaterialTheme.typography.labelSmall)
+                }
+                Switch(
+                    checked = settings.offlineOnlyMode,
+                    onCheckedChange = { onUpdateSettings(settings.copy(offlineOnlyMode = it)) }
+                )
+            }
+        }
+        item {
+            Column(modifier = Modifier.fillMaxWidth().auroraGlassCard().padding(14.dp)) {
+                Text("Accessibility Automation (Optional)", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Used only for user-approved cross-app UI steps. Never bypasses lock screens, permission dialogs, or payments.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = onOpenAccessibilitySettings) {
+                    Text("Open Android Accessibility Settings")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConfirmationDialog(
+    step: PlannedStep,
+    onDecision: (Boolean) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = { onDecision(false) },
+        title = { Text("Confirm ${step.riskLevel.name}-Risk Action") },
+        text = {
+            Column {
+                Text(step.description)
+                Spacer(Modifier.height(6.dp))
+                Text("Tool: ${step.call.toolName}", style = MaterialTheme.typography.labelSmall)
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onDecision(true) }) { Text("Approve") }
+        },
+        dismissButton = {
+            TextButton(onClick = { onDecision(false) }) { Text("Cancel") }
+        }
+    )
+}
