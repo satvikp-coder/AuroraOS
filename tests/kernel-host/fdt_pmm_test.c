@@ -169,10 +169,15 @@ static void tests(void)
     for (int k = 0; k <= FDT_MAX_RESERVED; k++) { char n[16]; snprintf(n, sizeof n, "r%d", k); uint64_t v[2] = { 0x41000000ULL + k * 0x10000, 0x1000 }; rm_child(&b, n, 2, 2, v, 1, 0, 0); }
     fb_end(&b); base_close(&b);
     CHECK("too many reserved-memory children is REJECTED, not truncated", parse(&b, &i) == FDT_ERR_TOO_MANY_RESERVATIONS);
+    base_open(&b, 2, 2, 0x40000000ULL, 0x10000000ULL); rm_open(&b, 2, 2);
+    for (int k = 0; k < 38; k++) { char n[16]; snprintf(n, sizeof n, "f04_%d", k); uint64_t v[2] = { 0x41000000ULL + (uint64_t)k * 0x10000, 0x1000 }; rm_child(&b, n, 2, 2, v, 1, 0, 0); }
+    fb_end(&b); base_close(&b);
+    CHECK("38 reserved-memory children (SM-E045F 37+ nodes) accepted cleanly", parse(&b, &i) == FDT_OK && i.nreserved == 38);
     base_open(&b, 2, 2, 0x40000000ULL, 0x10000000ULL);
-    for (int k = 0; k < 20; k++) fb_rsv(&b, 0x41000000ULL + k * 0x10000, 0x1000);
+    int half_over = FDT_MAX_RESERVED / 2 + 1;
+    for (int k = 0; k < half_over; k++) fb_rsv(&b, 0x41000000ULL + k * 0x10000, 0x1000);
     rm_open(&b, 2, 2);
-    for (int k = 0; k < 20; k++) { char n[16]; snprintf(n, sizeof n, "r%d", k); uint64_t v[2] = { 0x45000000ULL + k * 0x10000, 0x1000 }; rm_child(&b, n, 2, 2, v, 1, 0, 0); }
+    for (int k = 0; k < half_over; k++) { char n[16]; snprintf(n, sizeof n, "r%d", k); uint64_t v[2] = { 0x45000000ULL + k * 0x10000, 0x1000 }; rm_child(&b, n, 2, 2, v, 1, 0, 0); }
     fb_end(&b); base_close(&b);
     CHECK("reserve map and reserved-memory share ONE capacity limit", parse(&b, &i) == FDT_ERR_TOO_MANY_RESERVATIONS);
 

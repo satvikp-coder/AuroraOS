@@ -85,7 +85,8 @@ static inline int gpt_is_protected_name(const char *name)
         "vbmeta", "vbmeta_system", "vbmeta_vendor", "seccfg", "efuse",
         "tee1", "tzar", "super", "userdata", "metadata", "keydata",
         "keyrefuge", "frp", "steady", "protect1", "protect2", "preloader",
-        "md1img", "gz1", "spmfw", "scp1", "sspm_1", "misc", "para", "param",
+        "md1img", "gz1", "spmfw", "scp1", "sspm_1", "sec1", "spu", "up_param",
+        "misc", "para", "param",
         0
     };
     if (!name || !name[0]) return 1;
