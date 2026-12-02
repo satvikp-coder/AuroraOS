@@ -17,7 +17,7 @@ struct aspace;
 /* ---- Device tree ---------------------------------------------------- */
 /* Upper bound on reservations we can represent. A device tree with more is REJECTED
  * (FDT_ERR_TOO_MANY_RESERVATIONS); reservations are never silently dropped. */
-#define FDT_MAX_RESERVED 32
+#define FDT_MAX_RESERVED 64
 enum {
     FDT_OK = 0,
     FDT_ERR_NULL = -1,

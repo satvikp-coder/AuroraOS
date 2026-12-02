@@ -12,7 +12,7 @@
 #define AURORA_MMPOLICY_H
 #include <stdint.h>
 
-#define MMP_MAX_NOMAP 32
+#define MMP_MAX_NOMAP 64
 #define MMP_MAX_MMIO  8
 
 /* Attribute numbers are shared with vmm_map() (kernel/include/mm.h). */

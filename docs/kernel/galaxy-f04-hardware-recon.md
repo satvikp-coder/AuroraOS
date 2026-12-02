@@ -81,3 +81,16 @@ Status categories:
 | **Camera** | **Missing** | No MIPI CSI-2, ISP, or V4L2/camera sensor drivers | Camera subsystem is **Missing** and **physically unverified on F04**. |
 | **Suspend / resume** | **Missing** | No CPU idle (`WFI`/`PSCI_CPU_SUSPEND`), SPM, or system suspend/resume state machine | Power management beyond basic `WFI` is **Missing** and **physically unverified on F04**. |
 | **Verified boot** | **Blocked** | Read-only props confirm locked AVB 2.0 `green` state (`vbmeta*`); AuroraOS has Ed25519/SHA-256 for model volumes (**host-tested**) but no Android AVB signing/chain | Cannot boot unsigned images on locked `SM-E045F` (Issue #15 `NO-GO`); **physically unverified on F04**. |
+
+---
+
+## 6. Live ADB Device-Tree & Hardware Node Inventory (2026-12-02, Read-Only)
+
+Additional hardware nodes observed directly via authorized read-only ADB on `SM-E045F` (identifiers/serials sanitized):
+- **Reserved memory**: `37` child nodes under `/proc/device-tree/reserved-memory/` (including `mblock-1-dramc-rk0`, `mblock-4-atf-reserved`, `mblock-7-tee-secmem`, `mblock-8-SSPM-reserved`, `mblock-9-tee-reserved`, `mblock-14-framebuffer`, `mblock-15-SPM-reserved`, `mblock-16-SCP-reserved`, `sec-log-reserve-memory@0x46C00000`, `sec-lastklog@0x46E00000`, `sec-logger-reserve-memory@0x47000000`, `sec-autocomment-reserve-memory@0x47400000`, `sec-extrainfo-reserve-memory@0x47410000`, `wifi-reserve-memory`, `consys-reserve-memory`). Confirmed `FDT_MAX_RESERVED` / `MMP_MAX_NOMAP` must be `>= 64`.
+- **Interrupt controller**: `interrupt-controller@0c000000`, `gic500@0c000000`, `gic_cpu@0c400000`, `psci`, `timer@10017000`.
+- **Serial / Buses**: `serial@11020000`, `serial@11030000`, `i2c0@11007000`..`i2c6@1100d000`, `i2c-gpio@0`, `spi@1100a000`, `spi@11010000`..`spi@11015000`, `gpio@10005000`, `touch`.
+- **eMMC / SD**: `msdc@11230000`, `msdc0_top@11cd0000`, `msdc0_pad_macro@11cd0000`, `msdc@11240000`, `msdc1_top@11c90000`.
+- **Display pipeline**: `dispsys_config@14000000`, `disp_mutex0@14001000`, `disp_ovl0@1400b000`, `disp_ovl0_2l@1400c000`, `disp_rdma0@1400d000`, `disp_wdma0@1400e000`, `disp_color0@1400f000`, `disp_ccorr0@14010000`, `disp_aal0@14011000`, `disp_gamma0@14012000`, `disp_dither0@14013000`, `dsi0@14014000`, `disp_rsz0@14015000`, `disp_pwm@1100e000`, `dsi_te`.
+- **Audio & Power**: `audio@11220000`, `audio_sram@11221000`, `mtk-btcvsd-snd@18050000`; `power_supply` (`battery`, `mtk-gauge`, `mtk-master-charger`, `mtk-slave-charger`, `mtk_charger_type`, `usb`, `otg`).
+- **Partition table (`/dev/block/by-name` names only)**: `boot`, `boot_para`, `bota`, `btd`, `cache`, `dtbo`, `efs`, `efuse`, `expdb`, `frp`, `gz1`, `keydata`, `keyrefuge`, `lk`, `logo`, `md1img`, `md_udc`, `metadata`, `misc`, `mmcblk0`, `mmcblk0boot0`, `mmcblk0boot1`, `nvcfg`, `nvdata`, `nvram`, `omr`, `optics`, `para`, `param`, `persist`, `persistent`, `prism`, `proinfo`, `protect1`, `protect2`, `recovery`, `rsv1`, `scp1`, `sec1`, `sec_efs`, `seccfg`, `spmfw`, `spu`, `sspm_1`, `steady`, `super`, `tee1`, `tzar`, `up_param`, `userdata`, `vbmeta`, `vbmeta_system`, `vbmeta_vendor`.
