@@ -3,29 +3,36 @@
 set -eu
 usage()
 {
-    echo "usage: $0 [--neon] [--two-position | --three-position | --gen5 | --prompt TEXT EXPECTED_ID EXPECTED_ID] MODEL [tokenizer.json]" >&2
+    echo "usage: $0 [--neon] [--svc-bridge] [--two-position | --three-position | --gen5 | --prompt TEXT EXPECTED_ID EXPECTED_ID] MODEL [tokenizer.json]" >&2
     exit 2
 }
 neon=0
-if [ "${1-}" = --neon ]; then neon=1; shift; fi
+svc_bridge=0
 profile=Q3F_SINGLE_POSITION
 prompt=
-case "${1-}" in
-    --two-position) profile=Q3F_TWO_POSITION; shift ;;
-    --three-position) profile=Q3F_THREE_POSITION; shift ;;
-    --gen5) profile=Q3F_GEN5; shift ;;
-    --prompt)
-        [ "$#" -eq 6 ] && [ -n "$2" ] || usage
-        profile=Q3F_TWO_POSITION
-        prompt=$2
-        id0=$3
-        id1=$4
-        for id in "$id0" "$id1"; do
-            case "$id" in ''|*[!0-9]*) usage ;; esac
-        done
-        shift 4
-        ;;
-esac
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --neon) neon=1; shift ;;
+        --svc-bridge) svc_bridge=1; shift ;;
+        --two-position) profile=Q3F_TWO_POSITION; shift ;;
+        --three-position) profile=Q3F_THREE_POSITION; shift ;;
+        --gen5) profile=Q3F_GEN5; shift ;;
+        --prompt)
+            [ "$#" -ge 4 ] && [ -n "$2" ] || usage
+            profile=Q3F_TWO_POSITION
+            prompt=$2
+            id0=$3
+            id1=$4
+            for id in "$id0" "$id1"; do
+                case "$id" in ''|*[!0-9]*) usage ;; esac
+            done
+            shift 4
+            ;;
+        --) shift; break ;;
+        -*) usage ;;
+        *) break ;;
+    esac
+done
 [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage
 verify_profile=$profile
 if [ -n "$prompt" ]; then verify_profile=prefill; fi
@@ -57,10 +64,24 @@ if [ "$cancel_test" = 1 ]; then
     [ -z "$tokenizer" ] || { echo "cancel fixture accepts only the model" >&2; exit 2; }
     set -- "$@" -DQ3F_CANCEL_TEST
 fi
-aarch64-linux-gnu-gcc -O2 "$@" -D"$profile" -ffreestanding -fno-builtin -fno-math-errno \
-    -nostdlib -static -no-pie -Wall -Wextra -Werror -Wl,-T,tests/programs/user.ld \
-    -Wl,-z,max-page-size=4096 -Wl,--build-id=none -I kernel/include \
-    -o "$work/inferclient.elf" tests/programs/qwen3-real-el0.c
+if [ "$svc_bridge" = 1 ]; then
+    [ -n "$tokenizer" ] || { echo "--svc-bridge requires tokenizer.json" >&2; exit 2; }
+    aarch64-linux-gnu-gcc -Os -ffunction-sections -fdata-sections "$@" -DAURORA_QWEN_SVC_BRIDGE -DAURA_CMD_COMPACT \
+        -D"$profile" -ffreestanding -fno-builtin -fno-math-errno \
+        -nostdlib -static -no-pie -Wall -Wextra -Werror -Wl,-T,tests/programs/user.ld \
+        -Wl,-z,max-page-size=4096 -Wl,--gc-sections -Wl,--build-id=none -I kernel/include \
+        -o "$work/inferclient.elf" tests/programs/qwen3-real-el0.c \
+        kernel/ui/aura_cmd.c kernel/ui/broker_policy.c
+    aarch64-linux-gnu-strip "$work/inferclient.elf"
+    elf_bytes=$(wc -c < "$work/inferclient.elf")
+    echo "Stripped inferclient.elf size: $elf_bytes bytes"
+    [ "$elf_bytes" -le 24576 ] || { echo "ELF exceeds mkafs 24576-byte cap: $elf_bytes" >&2; exit 1; }
+else
+    aarch64-linux-gnu-gcc -O2 "$@" -D"$profile" -ffreestanding -fno-builtin -fno-math-errno \
+        -nostdlib -static -no-pie -Wall -Wextra -Werror -Wl,-T,tests/programs/user.ld \
+        -Wl,-z,max-page-size=4096 -Wl,--build-id=none -I kernel/include \
+        -o "$work/inferclient.elf" tests/programs/qwen3-real-el0.c
+fi
 cc -O2 -I tests/tools/shim -I kernel/include -o "$work/mkafs" tests/tools/mkafs.c kernel/fs/afs.c
 cc -O2 -I kernel/include -o "$work/mkmodel" tests/tools/mkmodel.c kernel/fs/modelstore.c kernel/crypto/sha256.c
 set --
@@ -202,6 +223,13 @@ if [ -n "$prompt" ]; then
     expected_ids=$(printf '%s\n%s' "$id0" "$id1")
     [ "$actual" = "$expected_ids" ] || { echo "EL0 prompt token sequence differs from reference"; exit 1; }
     printf 'EL0 prompt token IDs matched trusted input: %s %s\n' "$id0" "$id1"
+fi
+if [ "$svc_bridge" = 1 ]; then
+    grep -q 'qwen-real: svc-bridge deterministic + broker PASS' "$log"
+    grep -q 'qwen-real: svc-bridge model text PASS' "$log"
+    grep -q 'qwen-real: svc-bridge S3 rejected PASS' "$log"
+    grep -q 'qwen-real: svc-bridge shed PASS' "$log"
+    echo 'PASS: real Qwen3-0.6B EL0 -> aura_infer_svc + Action Broker + SYS_IPC bridge verified'
 fi
 grep -Eq 'object 0 as PRINCIPAL_INFER: terminated with exit 0: PASS' "$log"
 grep -Eq 'no leaks: every page is back and no process remains: PASS' "$log"
