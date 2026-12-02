@@ -196,6 +196,7 @@ int fdt_platform_parse(const void *fdt, struct fdt_platform *out)
     int rc = fdt_parse(fdt, &scratch);
     if (!out) return FDT_ERR_NULL;
     out->gic_version = 0; out->gicd_base = out->gicd_size = out->gicc_base = out->gicc_size = 0;
+    out->gicv3_gicd_base = out->gicv3_gicd_size = out->gicr_base = out->gicr_size = 0;
     out->have_timer = 0; out->timer_intid_phys_ns = out->timer_intid_virt = 0;
     if (rc) return rc;
 
@@ -225,7 +226,16 @@ int fdt_platform_parse(const void *fdt, struct fdt_platform *out)
                     out->gicd_base = cells(reg, root_ac);                   out->gicd_size = cells(reg + 4 * root_ac, root_sc);
                     out->gicc_base = cells(reg + tuple, root_ac);           out->gicc_size = cells(reg + tuple + 4 * root_ac, root_sc);
                 } else if (gic_ver == 3 && !out->gic_version) {
-                    out->gic_version = 3;                                   /* recognised, not supported by this kernel */
+                    out->gic_version = 3;
+                    if (reg && root_ac >= 1 && root_ac <= 2 && root_sc >= 1 && root_sc <= 2) {
+                        uint32_t tuple = 4 * (root_ac + root_sc);
+                        if (reg_len >= 2 * tuple) {
+                            out->gicv3_gicd_base = cells(reg, root_ac);
+                            out->gicv3_gicd_size = cells(reg + 4 * root_ac, root_sc);
+                            out->gicr_base = cells(reg + tuple, root_ac);
+                            out->gicr_size = cells(reg + tuple + 4 * root_ac, root_sc);
+                        }
+                    }
                 }
                 if (is_timer && irqs && irqs_len >= 4 * 12) {
                     uint32_t t1 = be32(irqs + 12), n1 = be32(irqs + 16), t2 = be32(irqs + 24), n2 = be32(irqs + 28);
