@@ -393,7 +393,10 @@ static void home_scaled(struct shell *sh, const struct geo *g, int opt)
 {
     const struct pal *P = PAL(sh);
     scpy(sh->space_txt, 32, SHELL_SPACE_NAMES[sh->space]);
-    int32_t cw = (g->W - 80 - 24) / 2, lx = 40, rx = 40 + cw + 24, iw = cw - 32, bw = cw - 48, y = g->top;
+    int portrait = g->H > g->W;
+    int32_t cw = portrait ? (g->W - 80) : ((g->W - 80 - 24) / 2);
+    int32_t lx = 40, rx = portrait ? 40 : (40 + cw + 24);
+    int32_t iw = cw - 32, bw = cw - 48, y = g->top;
     struct ui_widget *ca = card_s(sh, lx, y, cw);
     y += 12;
     y += sl(sh, lx + 16, y, iw, "Current Space", 14, P->muted, 0) + 2;
@@ -406,7 +409,7 @@ static void home_scaled(struct shell *sh, const struct geo *g, int opt)
     y += 12;
     if (opt) y += sl(sh, lx + 16, y, iw, "System", 14, P->muted, 0) + 2;     /* the caption is the first thing dropped at the largest scales */
     y += sl(sh, lx + 16, y, iw, "Boot checks passed", 18, P->ink, 1) + 2;
-    if (opt) y += sl(sh, lx + 16, y, iw, "Display 1024x768, drawn by the kernel", 14, P->ink, 0);
+    if (opt) y += sl(sh, lx + 16, y, iw, (sh->width == 720 && sh->height == 1600) ? "Display 720x1600, drawn by the kernel" : "Display 1024x768, drawn by the kernel", 14, P->ink, 0);
     y += sl(sh, lx + 16, y, iw, sh->caps.keyboard ? "Keyboard: found" : "Keyboard: not found", 14, P->ink, 0);
     y += sl(sh, lx + 16, y, iw, sh->caps.pointer ? "Pointer: found" : "Pointer: not found", 14, P->ink, 0);
     if (opt) y += sl(sh, lx + 16, y, iw, "Network, battery and radio: not supported", 14, P->muted, 0);
@@ -414,7 +417,7 @@ static void home_scaled(struct shell *sh, const struct geo *g, int opt)
     y += sb(sh, lx + 24, y, bw, 48, "About", SID_ABOUT, 1, UI_LAYER_CONTENT);
     card_end(sh, cb, y);
 
-    y = g->top;
+    y = portrait ? (y + 16 + 16) : g->top;
     struct ui_widget *cc = card_s(sh, rx, y, cw);
     y += 12;
     y += sl(sh, rx + 16, y, iw, "Applications", 14, P->muted, 0) + 6;
