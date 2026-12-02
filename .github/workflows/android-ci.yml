@@ -21,13 +21,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
       - name: Make gradlew executable
         run: chmod +x android/gradlew
       - name: Run Gradle clean, lint, unit tests, and debug APK build
         working-directory: android
-        run: ./gradlew clean lint test :app:assembleDebug --no-daemon
+        run: ./gradlew clean lint test :app:assembleDebug --no-daemon --max-workers=2
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
