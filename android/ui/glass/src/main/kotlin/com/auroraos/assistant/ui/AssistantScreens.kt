@@ -172,12 +172,17 @@ private fun AssistantPane(
         if (messages.isEmpty()) {
             item {
                 Column(
-                    modifier = Modifier.fillMaxWidth().auroraGlassCard().padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier.fillMaxWidth().auroraGlassCard(true).padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("Aurora Personal AI Assistant", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = AuroraColors.AuroraTeal)
                     Text(
-                        "Speak or type a multi-step command. Tap a quick action below to try:",
+                        "Hi! I'm Aurora.",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = AuroraColors.AuroraTeal
+                    )
+                    Text(
+                        "Tap the mic to speak, or try one of these:",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     val quickPrompts = listOf(
@@ -188,10 +193,10 @@ private fun AssistantPane(
                         "Write an email asking for an extension"
                     )
                     quickPrompts.forEach { prompt ->
-                        OutlinedButton(
+                        FilledTonalButton(
                             onClick = { onQuickPrompt(prompt) },
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(14.dp)
                         ) {
                             Text(prompt, modifier = Modifier.fillMaxWidth())
                         }
@@ -249,12 +254,13 @@ private fun ActionPlanCard(plan: ActionPlan) {
     ) {
         Text("Plan: ${plan.understoodIntent}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
         plan.steps.forEach { step ->
-            val statusColor = when (step.status) {
-                StepStatus.SUCCEEDED -> AuroraColors.OkGreen
-                StepStatus.HANDED_OFF -> AuroraColors.AuroraBlue
-                StepStatus.FAILED -> AuroraColors.DangerRed
-                StepStatus.CANCELLED -> AuroraColors.WarnAmber
-                else -> AuroraColors.AuroraBlue
+            val (statusLabel, statusColor) = when (step.status) {
+                StepStatus.SUCCEEDED -> "Done" to AuroraColors.OkGreen
+                StepStatus.HANDED_OFF -> "Opened" to AuroraColors.AuroraBlue
+                StepStatus.FAILED -> "Could not complete" to AuroraColors.DangerRed
+                StepStatus.CANCELLED -> "Cancelled" to AuroraColors.WarnAmber
+                StepStatus.RUNNING -> "Working..." to AuroraColors.AuroraTeal
+                else -> "Pending" to AuroraColors.AuroraBlue
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -267,7 +273,7 @@ private fun ActionPlanCard(plan: ActionPlan) {
                         Text(m, style = MaterialTheme.typography.labelSmall, color = statusColor)
                     }
                 }
-                Text(step.status.name, style = MaterialTheme.typography.labelSmall, color = statusColor)
+                Text(statusLabel, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = statusColor)
             }
         }
     }
