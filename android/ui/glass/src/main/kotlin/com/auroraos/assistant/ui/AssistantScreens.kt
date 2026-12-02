@@ -308,7 +308,7 @@ private fun CommandBar(
             value = input,
             onValueChange = onInputChange,
             modifier = Modifier.weight(1f),
-            placeholder = { Text("Ask Aurora to do something...") },
+            placeholder = { Text("Ask Aurora...") },
             singleLine = true
         )
         if (isExecuting) {
