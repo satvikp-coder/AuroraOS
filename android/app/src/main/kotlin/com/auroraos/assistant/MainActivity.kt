@@ -177,6 +177,8 @@ class MainActivity : ComponentActivity() {
                 )
             )
             isExecuting = false
+            val spoken = finalPlan.steps.lastOrNull()?.result?.message ?: finalPlan.understoodIntent
+            voiceController.speakResponse(spoken)
         }
     }
 
