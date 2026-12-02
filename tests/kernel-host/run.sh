@@ -184,5 +184,7 @@ cc $CFLAGS -o "$OUT/aura_infer_svc_test" "$ROOT/tests/kernel-host/aura_infer_svc
 "$OUT/aura_infer_svc_test"
 cc $CFLAGS -o "$OUT/gpt_test" "$ROOT/tests/kernel-host/gpt_test.c"
 "$OUT/gpt_test"
+cc $CFLAGS -o "$OUT/blk_part_test" "$ROOT/tests/kernel-host/blk_part_test.c"
+"$OUT/blk_part_test"
 cc $CFLAGS -o "$OUT/uart_8250_test" "$ROOT/tests/kernel-host/uart_8250_test.c" "$ROOT/kernel/console.c"
 "$OUT/uart_8250_test"
