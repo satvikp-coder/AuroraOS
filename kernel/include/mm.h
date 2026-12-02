@@ -6,6 +6,7 @@
 #define AURORA_MM_H
 #include <stddef.h>
 #include <stdint.h>
+#include <console.h>
 
 /* Forward declaration for struct aspace (defined in proc.h) */
 struct aspace;
@@ -53,6 +54,17 @@ struct fdt_platform {
     uint32_t timer_intid_virt;               /* ... of the virtual timer */
 };
 int fdt_platform_parse(const void *fdt, struct fdt_platform *out);
+
+/* Serial console described by the device tree, from a blob that fdt_parse() accepts. */
+struct fdt_console {
+    int      kind;       /* CONSOLE_PL011 or CONSOLE_8250_32 */
+    uint64_t reg_base;
+    uint64_t reg_size;
+    uint32_t reg_shift;
+    uint32_t irq_intid;  /* GIC interrupt ID (32 + SPI), or 0 if none */
+    int      is_mtk;     /* 1 for mediatek,mt6765-uart / mediatek,mt6577-uart */
+};
+int fdt_console_parse(const void *fdt, struct fdt_console *out);
 
 /* virtio-mmio transports described by the device tree (count returned, or a negative FDT_ERR_*). */
 struct fdt_virtio { uint64_t base, size; uint32_t intid; };

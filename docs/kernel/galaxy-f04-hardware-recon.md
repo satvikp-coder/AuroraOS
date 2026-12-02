@@ -51,3 +51,33 @@
 1. **Portrait `720x1600` Aurora Glass Layout**: Add and verify `720x1600` portrait rendering and touch-target geometry in `shell.c` / `gfx.c` under QEMU.
 2. **GICv3 QEMU Bring-Up**: Test AuroraOS on QEMU `virt,gic-version=3` to implement and verify GICv3 support safely in emulation before touching hardware.
 3. **GPT Partition Offset Layer**: Add read-only/bounded GPT partition discovery over `blk.h` in host + QEMU tests so AuroraFS can live inside a dedicated partition rather than raw disk sector 0.
+
+---
+
+## 5. Subsystem Classification Matrix (`SM-E045F` / `MT6765V/CB`)
+
+Status categories:
+- **Implemented & tested**: Implemented in AuroraOS and verified in host tests (`tests/kernel-host/run.sh`) and/or QEMU `virt` emulation, though still **physically unverified on F04**.
+- **Implemented, unverified on F04**: Kernel/driver logic exists and is source-verified or host/QEMU-tested on generic/emulated hardware, but MediaTek-specific quirks, registers, or handoff remain **physically unverified on F04**.
+- **Missing**: No driver or subsystem implementation exists yet in AuroraOS.
+- **Blocked**: Cannot be executed or verified on physical hardware due to `SM-E045F` policy/hardware constraints (locked bootloader, AVB `green`, Issue #15 `NO-GO`).
+
+| Subsystem | Classification | Current AuroraOS State & Verification Basis | `SM-E045F` (`MT6765`) Gap / Notes |
+|---|---|---|---|
+| **Boot chain (locked / AVB `green`)** | **Blocked** | Source-verified against read-only ADB props (`ro.boot.flash.locked=1`, `ro.boot.vbmeta.device_state=locked`, `ro.boot.verifiedbootstate=green`) | MediaTek `lk` (`mmcblk0p11`) enforces AVB; flashing/unlocking is `NO-GO` per Issue #15; **physically unverified on F04**. |
+| **DT / `reserved-memory`** | **Implemented & tested** | **Host-tested** & **QEMU-tested** (`kernel/mm/fdt.c`: `fdt_parse`, `fdt_platform_parse`, `fdt_console_parse`) | Supports `no-map`, `/reserved-memory`, GICv2/v3, PL011/8250/MTK UARTs; real `SM-E045F` DTB is **physically unverified on F04**. |
+| **CPU / PSCI** | **Implemented, unverified on F04** | **QEMU-tested** single-core Cortex-A53 (`-smp 1`, ARMv8.0-A + NEON); **Missing** SMP/PSCI secondary-core bring-up | `SM-E045F` has 8x Cortex-A53 (`cpu0-3` @ 2.301 GHz, `cpu4-7` @ 1.800 GHz); PSCI `CPU_ON` and big/little cluster bring-up **physically unverified on F04**. |
+| **Clocks / resets** | **Missing** | No MediaTek `topckgen`, `infracfg`, `pericfg`, or reset-controller driver | Relies on bootloader-initialized clocks if ever booted; dynamic clock gating/PLL setup is missing and **physically unverified on F04**. |
+| **GICv3 (`0x0c000000`/`0x0c100000`) / CIRQ** | **Implemented, unverified on F04** | **Source-verified** & **QEMU-tested** GICv3 driver (`kernel/arch/aarch64/gicv3.c`, single-CPU `GICD` + `GICR` + `ICC_*_EL1`); `mtk-cirq` is **Missing** | `SM-E045F` uses MT6765 GICv3 (`0x0c000000` GICD / `0x0c100000` GICR) + `mtk-cirq` wakeup controller; both are **physically unverified on F04**. |
+| **UART (`0x11002000`, `MTK_UART_HIGHS`)** | **Implemented, unverified on F04** | **Host-tested** (`uart_8250_test`, `fdt_pmm_test`): `kernel/console.c` (`CONSOLE_8250_32`) + `fdt_console_parse` (`mediatek,mt6765-uart`, `reg-shift = 2`) | Polling TX works against 32-bit 8250 MMIO in host tests; `MTK_UART_HIGHS` / baud divisor init and `0x11002000` RX/IRQ are **physically unverified on F04**. |
+| **MSDC0 eMMC (`0x11230000`)** | **Missing** (GPT **Implemented & tested**) | GPT partition parser (`kernel/include/gpt.h`) is **host-tested** (`gpt_test`, protects `efs`/`userdata`); `MSDC0` host controller driver is **Missing** | AuroraOS only has `virtio_blk` (`kernel/drivers/virtio_blk.c`); MediaTek `MSDC0` (`0x11230000`) DMA/CMD/tuning is **Missing** and **physically unverified on F04**. |
+| **Display / DSI** | **Implemented, unverified on F04** (UI) / **Missing** (DSI) | Portrait `720x1600` rendering (`kernel/ui/shell.c`, `kernel/gfx/`) is **host-tested** & **QEMU-tested** on `ramfb`; MediaTek DSI/DDP/OVL driver is **Missing** | Needs `lk` pre-initialized simplefb/ramfb handoff or full MT6765 `disp_ovl`/`mipi_tx`/`dsi0` driver; **physically unverified on F04**. |
+| **Jadard touch (`jadard-touchscreen`)** | **Missing** | AuroraOS uses `virtio-input` (`kernel/drivers/virtio_input.c`); `input_core.c` is **host-tested** | Needs MediaTek I2C/SPI bus driver + `jadard-touchscreen` MT-B protocol (`0..720` x `0..1600`) + `mtk-kpd`/PMIC keys; **physically unverified on F04**. |
+| **USB** | **Missing** | No USB host/device (MUSB/MTU3) or gadget ADB/serial driver | Stock device exposes `VID_04E8&PID_6860` (`mtp,adb`, `COM3`); USB stack is **Missing** and **physically unverified on F04**. |
+| **PMIC / battery / thermal** | **Missing** | No MediaTek PMIC wrapper (`pwrap`), MT6357 PMIC, fuel-gauge, or thermal-zone driver | Required for safe power rails, battery monitoring, and thermal throttling; **physically unverified on F04**. |
+| **Audio** | **Missing** (MTK) / **Implemented & tested** (`virtio-snd`) | `virtio_snd.c` + `audiosys.c` + `audio_vad.c` are **host-tested** & **QEMU-tested**; MediaTek `mt-snd-card` AFE/codec driver is **Missing** | Needs MT6765 AFE + MT6357 audio codec driver; **physically unverified on F04**. |
+| **Wi-Fi / BT** | **Missing** | No networking stack or MediaTek `conninfra`/`wmt` Wi-Fi/BT driver | Connectivity subsystem is **Missing** and **physically unverified on F04**. |
+| **Sensors** | **Missing** | No I2C/SPI sensor hub or IMU/proximity/ambient-light drivers | Sensor subsystem is **Missing** and **physically unverified on F04**. |
+| **Camera** | **Missing** | No MIPI CSI-2, ISP, or V4L2/camera sensor drivers | Camera subsystem is **Missing** and **physically unverified on F04**. |
+| **Suspend / resume** | **Missing** | No CPU idle (`WFI`/`PSCI_CPU_SUSPEND`), SPM, or system suspend/resume state machine | Power management beyond basic `WFI` is **Missing** and **physically unverified on F04**. |
+| **Verified boot** | **Blocked** | Read-only props confirm locked AVB 2.0 `green` state (`vbmeta*`); AuroraOS has Ed25519/SHA-256 for model volumes (**host-tested**) but no Android AVB signing/chain | Cannot boot unsigned images on locked `SM-E045F` (Issue #15 `NO-GO`); **physically unverified on F04**. |
