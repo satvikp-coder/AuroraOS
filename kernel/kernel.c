@@ -128,6 +128,11 @@ void kernel_main(uint64_t dtb)
     selftest_pmm();
 
     /* 3. Page tables and MMU. */
+    if (dtb) {
+        struct fdt_console con;
+        if (fdt_console_parse((const void *)(uintptr_t)dtb, &con) == FDT_OK && con.reg_base)
+            vmm_set_boot_console(con.reg_base, con.reg_size ? con.reg_size : PAGE_SIZE);
+    }
     int vr = vmm_init();
     if (vr < 0) { console_puts("vmm_init error "); console_dec((uint64_t)(-vr)); console_puts("\n"); fatal("page-table setup failed"); }
     console_puts("Enabling MMU...\n");
@@ -162,7 +167,7 @@ void kernel_main(uint64_t dtb)
     if (dtb) {
         struct fdt_console con;
         if (fdt_console_parse((const void *)(uintptr_t)dtb, &con) == FDT_OK) {
-            if (con.reg_base == 0x09000000UL) console_select((enum console_kind)con.kind, con.reg_base);
+            if (con.reg_base) console_select((enum console_kind)con.kind, con.reg_base);
             console_puts("[console] FDT UART: ");
             console_puts(con.is_mtk ? "mtk-8250" : (con.kind == CONSOLE_8250_32 ? "8250" : "pl011"));
             console_puts(" at "); console_hex(con.reg_base); console_puts("\n");
