@@ -478,6 +478,27 @@ int main(void)
     CHECK("lock clears pending identity and modal", shell_pin_lock(&sh) == PIN_OK &&
           !sh.mic_prompt_open && !sh.mic_req_gen && !sh.mic_perm_decision);
 
+    /* Portrait 720x1600 layout (Galaxy F04 SM-E045F display geometry) */
+    uint8_t *pbase = malloc(720u * 1600u * 4u);
+    struct gfx_surface PS = { pbase, 720u * 1600u * 4u, 720, 1600, 720u * 4u, GFX_FMT_XRGB8888 };
+    shell_init(&sh, 720, 1600);
+    shell_set_text_scale(&sh, 150);
+    int pbounds = 1;
+    CHECK("portrait 720x1600 Home draws cleanly", shell_draw(&sh, &PS) == GFX_OK);
+    for (uint32_t i = 0; i < sh.n; i++) {
+        if (sh.w[i].c.x < 0 || sh.w[i].c.y < 0 ||
+            sh.w[i].c.x + sh.w[i].c.w > 720 || sh.w[i].c.y + sh.w[i].c.h > 1600) {
+            pbounds = 0;
+        }
+    }
+    CHECK("portrait 720x1600 all widgets within bounds at 150% scale", pbounds && sh.n > 10);
+    int i_space = shell_find(&sh, SID_CHANGE_SPACE), i_app = shell_find(&sh, SID_APP_SETTINGS);
+    CHECK("portrait 720x1600 Home stacks Space and App cards vertically without overlap",
+          i_space >= 0 && i_app >= 0 && sh.w[i_app].c.y > sh.w[i_space].c.y + sh.w[i_space].c.h);
+    shell_go(&sh, SCR_AURA);
+    CHECK("portrait 720x1600 Aura screen draws cleanly", shell_draw(&sh, &PS) == GFX_OK);
+    free(pbase);
+
     printf("shell: %d passed, %d failed\n", passed, failed);
     free(base);
     return failed ? 1 : 0;
