@@ -158,8 +158,15 @@ void kernel_main(uint64_t dtb)
     { extern void gfx_bench_run(void); gfx_bench_run(); }   /* test build: kernel/ui/gfx_bench.c, CPU drawing-time baseline */
 #endif
 
-    /* 4. Interrupt controller, timer, and their tests. The platform description must come from the device tree. */
+    /* 4. Interrupt controller, timer, and console. The platform description must come from the device tree. */
     if (dtb) {
+        struct fdt_console con;
+        if (fdt_console_parse((const void *)(uintptr_t)dtb, &con) == FDT_OK) {
+            if (con.reg_base == 0x09000000UL) console_select((enum console_kind)con.kind, con.reg_base);
+            console_puts("[console] FDT UART: ");
+            console_puts(con.is_mtk ? "mtk-8250" : (con.kind == CONSOLE_8250_32 ? "8250" : "pl011"));
+            console_puts(" at "); console_hex(con.reg_base); console_puts("\n");
+        }
         struct fdt_platform plat;
         int pr = fdt_platform_parse((const void *)(uintptr_t)dtb, &plat);
         if (pr || (plat.gic_version != 2 && plat.gic_version != 3) || !plat.have_timer)
