@@ -194,3 +194,5 @@ cc $CFLAGS -o "$OUT/msdc0_test" "$ROOT/tests/kernel-host/msdc0_test.c" "$ROOT/ke
 "$OUT/msdc0_test"
 cc $CFLAGS -o "$OUT/mt6765_power_test" "$ROOT/tests/kernel-host/mt6765_power_test.c" "$ROOT/kernel/proc/power_policy.c" "$ROOT/kernel/ui/aura_cmd.c"
 "$OUT/mt6765_power_test"
+cc $CFLAGS -o "$OUT/platform_test" "$ROOT/tests/kernel-host/platform_test.c" "$ROOT/kernel/platform/platform.c" "$ROOT/kernel/mm/fdt.c"
+"$OUT/platform_test"
