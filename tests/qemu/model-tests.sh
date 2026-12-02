@@ -18,7 +18,7 @@ cd "$ROOT" || exit 1
 
 EXPECTED_VALID=9         # setup + identity + full + denied x2 + 3 lifecycle + no leaks (keep in sync with kernel/modeltest.c)
 EXPECTED_NOVOL=5         # setup + identity + novol + denied + no leaks
-EXPECTED_CLIENT_PASS=46  # "mc: PASS" lines of one FULL run (keep in sync with tests/programs/modelclient.c)
+EXPECTED_CLIENT_PASS=49  # "mc: PASS" lines of one FULL run (keep in sync with tests/programs/modelclient.c)
 EXPECTED_PROC_TESTS=128
 
 OUT="$ROOT/build/model-tests"

@@ -14,6 +14,7 @@
 #define SYS_MODEL 11
 #define INFO 1
 #define READ 2
+#define READ_BATCH 3
 #define COUNT 0xFFFFFFFFL
 typedef unsigned char u8;
 #define EINVAL_ (-1)
@@ -30,6 +31,7 @@ static i64 mc(i64 op, i64 a, i64 b, i64 c, i64 d) { return sc(SYS_MODEL, op, a, 
 static u8 want(u64 k, u64 i) { return (u8)((i * 131u + k * 17u + (i >> 9)) & 0xFF); }
 
 static u8 buf[4096 + 64];
+static u8 batch_buf[16384];
 static struct obj o;
 static int fails;
 static void ok_(const char *what, int cond)             /* ONE SYS_WRITE per line: the kernel tags each write as a line */
@@ -152,6 +154,14 @@ static void full(void)
     ok_("hostile: unknown ops 0, 3, 2^63 and 2^64-1 -> EINVAL", mc(0, 0, 0, 0, 0) == EINVAL_ && mc(3, 0, 0, 0, 0) == EINVAL_
         && mc((i64)0x8000000000000000ULL, 0, 0, 0, 0) == EINVAL_ && mc(-1, 0, 0, 0, 0) == EINVAL_);
     ok_("identity: PRINCIPAL_INFER has no file authority (SYS_FS lookup -> EPERM)", fs_lookup("note") == EPERM_);
+    {
+        for (u64 i = 0; i < sizeof(batch_buf); i++) batch_buf[i] = 0x5A;
+        i64 r = mc(READ_BATCH, 0, 0, (i64)batch_buf, 10000);
+        ok_("read_batch: weights.bin whole in one 10000-byte batch -> exact bytes and guard preserved",
+            r == 10000 && same(0, 0, batch_buf, 10000) && batch_buf[10000] == 0x5A);
+    }
+    ok_("hostile: read_batch length 65537 -> E2BIG", mc(READ_BATCH, 0, 0, (i64)batch_buf, 65537) == E2BIG_);
+    ok_("hostile: read_batch into kernel address -> EFAULT", mc(READ_BATCH, 0, 0, KERNEL_VA, 8192) == EFAULT_);
     { i64 r = mc(READ, 0, 0, (i64)buf, 4096); ok_("after every hostile call the first chunk still reads right", r == 4096 && same(0, 0, buf, 4096)); }
 }
 
