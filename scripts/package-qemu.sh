@@ -78,8 +78,17 @@ cat > "$PKG/run.sh" <<'EOS'
 #!/bin/sh
 # Boots AuroraOS on data/aurora.img. It never creates, resets or reformats the disk: run fresh-install.sh once first.
 # Extra arguments are passed to QEMU (for example -display none); AURORA_SERIAL=file:log.txt redirects the serial console (default: stdio). Close the window or press Ctrl+C to stop.
+# Optional: set AURORA_MODEL_IMG=/path/to/model.img to attach a read-only signed model volume as the second virtio-blk device.
 D="$(cd "$(dirname "$0")" && pwd)"
 [ -f "$D/data/aurora.img" ] || { echo "run: no disk at $D/data/aurora.img; run ./fresh-install.sh first" >&2; exit 1; }
+if [ -n "${AURORA_MODEL_IMG:-}" ]; then
+    [ -f "$AURORA_MODEL_IMG" ] || { echo "run: model image not found: $AURORA_MODEL_IMG" >&2; exit 1; }
+    exec qemu-system-aarch64 -machine virt,highmem=off -cpu cortex-a53 -smp 1 -m 256M -nic none -kernel "$D/kernel.bin" \
+        -global virtio-mmio.force-legacy=false -device ramfb -device virtio-keyboard-device -device virtio-tablet-device \
+        -drive file="$D/data/aurora.img",if=none,format=raw,id=d0 -device virtio-blk-device,drive=d0 \
+        -drive file="$AURORA_MODEL_IMG",if=none,format=raw,readonly=on,id=m0 -device virtio-blk-device,drive=m0 \
+        -serial "${AURORA_SERIAL:-stdio}" "$@"
+fi
 exec qemu-system-aarch64 -machine virt,highmem=off -cpu cortex-a53 -smp 1 -m 256M -nic none -kernel "$D/kernel.bin" \
     -global virtio-mmio.force-legacy=false -device ramfb -device virtio-keyboard-device -device virtio-tablet-device \
     -drive file="$D/data/aurora.img",if=none,format=raw,id=d0 -device virtio-blk-device,drive=d0 -serial "${AURORA_SERIAL:-stdio}" "$@"
