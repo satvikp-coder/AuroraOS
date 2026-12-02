@@ -174,6 +174,31 @@ int main(void)
     e = pop1();
     CHECK("MT tracking_id -1 releases primary touch", e.kind == IN_PTR_UP && e.key == BTN_TOUCH && S.button == 0);
 
+    /* --- Galaxy F04 Jadard 720x1600 Type-B multitouch drag + slot 1 isolation + SYN_DROPPED --- */
+    input_init(&S, 720, 1600);
+    input_set_axis(&S, 0, 0, 720);
+    input_set_axis(&S, 1, 0, 1600);
+    input_feed(&S, EV_ABS, ABS_MT_SLOT, 0);
+    input_feed(&S, EV_ABS, ABS_MT_TRACKING_ID, 10);
+    input_feed(&S, EV_ABS, ABS_MT_POSITION_X, 360);
+    input_feed(&S, EV_ABS, ABS_MT_POSITION_Y, 800);
+    key(BTN_TOUCH, 1);
+    e = pop1(); t = pop1();
+    CHECK("Jadard MT slot 0 touch down scales to 720x1600", e.kind == IN_PTR_MOVE && e.x == 359 && e.y == 799 && t.kind == IN_PTR_DOWN && t.x == 359 && t.y == 799);
+    input_feed(&S, EV_ABS, ABS_MT_SLOT, 1);
+    input_feed(&S, EV_ABS, ABS_MT_POSITION_X, 10);
+    input_feed(&S, EV_ABS, ABS_MT_POSITION_Y, 10);
+    syn();
+    CHECK("MT slot 1 move ignored without corrupting slot 0", pop1().kind == IN_NONE);
+    input_feed(&S, EV_ABS, ABS_MT_SLOT, 0);
+    input_feed(&S, EV_ABS, ABS_MT_POSITION_X, 720);
+    input_feed(&S, EV_ABS, ABS_MT_POSITION_Y, 1600);
+    syn();
+    e = pop1();
+    CHECK("MT slot 0 drag reaches bottom-right (719, 1599)", e.kind == IN_PTR_MOVE && e.x == 719 && e.y == 1599);
+    input_feed(&S, EV_SYN, SYN_DROPPED, 0);
+    CHECK("SYN_DROPPED clears active BTN_TOUCH and tracking_id", !S.button && S.mt_tracking_id == -1);
+
     printf("input_core: %d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;
 }
