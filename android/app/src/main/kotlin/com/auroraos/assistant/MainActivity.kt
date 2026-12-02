@@ -15,6 +15,8 @@ import com.auroraos.assistant.ai.Qwen3LocalBackend
 import com.auroraos.assistant.broker.ActionBroker
 import com.auroraos.assistant.model.*
 import com.auroraos.assistant.ui.AuroraAssistantApp
+import com.auroraos.assistant.voice.VoiceSessionController
+import com.auroraos.assistant.voice.VoiceState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -23,12 +25,22 @@ import java.util.UUID
 class MainActivity : ComponentActivity() {
     private val aiBackend = Qwen3LocalBackend()
     private lateinit var broker: ActionBroker
+    private lateinit var sttEngine: AndroidSpeechToTextEngine
+    private lateinit var ttsEngine: AndroidTextToSpeechEngine
+    private lateinit var voiceController: VoiceSessionController
     private var activeJob: Job? = null
+    private var voiceJob: Job? = null
 
     private val micPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (!granted) {
+        if (granted) {
+            startVoiceCapture()
+        } else {
             appendSystemMessage("Microphone permission denied. Text input remains available.")
         }
+    }
+
+    private val roleLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        refreshRoleStatus()
     }
 
     private val messages = mutableStateListOf<ChatMessage>()
@@ -38,13 +50,29 @@ class MainActivity : ComponentActivity() {
     private var confirmDeferred: CompletableDeferred<Boolean>? = null
     private var micListening by mutableStateOf(false)
     private var isExecuting by mutableStateOf(false)
+    private var roleStatus by mutableStateOf(AssistantRoleStatus(roleSupported = false, isDefaultAssistant = false))
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        sttEngine = AndroidSpeechToTextEngine(applicationContext)
+        ttsEngine = AndroidTextToSpeechEngine(applicationContext)
+        voiceController = VoiceSessionController(
+            stt = sttEngine,
+            tts = ttsEngine,
+            hasMicPermission = {
+                ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            }
+        )
         broker = ActionBroker(
             executor = AndroidToolExecutor(applicationContext),
+            permissionChecker = { perms ->
+                perms.all { p ->
+                    ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
+                }
+            },
             accessibilityEnabled = { AuroraAccessibilityService.instance != null }
         )
+        refreshRoleStatus()
 
         setContent {
             AuroraAssistantApp(
@@ -65,9 +93,37 @@ class MainActivity : ComponentActivity() {
                 onClearHistory = { history.clear() },
                 onOpenAccessibilitySettings = {
                     startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                },
+                isDefaultAssistant = roleStatus.isDefaultAssistant,
+                assistantRoleSupported = roleStatus.roleSupported,
+                onRequestDefaultAssistant = {
+                    roleLauncher.launch(AssistantRoleHelper.createSelectAssistantIntent(this))
                 }
             )
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshRoleStatus()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (micListening) {
+            voiceJob?.cancel()
+            voiceController.cancelAll()
+            micListening = false
+        }
+    }
+
+    override fun onDestroy() {
+        ttsEngine.shutdown()
+        super.onDestroy()
+    }
+
+    private fun refreshRoleStatus() {
+        roleStatus = AssistantRoleHelper.getStatus(this)
     }
 
     private fun runCommand(command: String) {
@@ -122,19 +178,39 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleVoiceToggle() {
+        if (micListening) {
+            voiceJob?.cancel()
+            voiceController.cancelAll()
+            micListening = false
+            return
+        }
         val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (!granted) {
             micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
-        micListening = !micListening
-        if (!micListening) {
-            appendSystemMessage("Voice capture stopped.")
+        startVoiceCapture()
+    }
+
+    private fun startVoiceCapture() {
+        voiceJob?.cancel()
+        voiceJob = lifecycleScope.launch {
+            micListening = true
+            val transcript = voiceController.startPushToTalk()
+            micListening = false
+            if (!transcript.isNullOrBlank()) {
+                runCommand(transcript)
+            } else if (voiceController.state != VoiceState.IDLE || voiceController.lastError != null) {
+                appendSystemMessage(voiceController.lastError ?: "Voice input unavailable. Use text input.")
+            }
         }
     }
 
     private fun cancelActive() {
         activeJob?.cancel()
+        voiceJob?.cancel()
+        voiceController.cancelAll()
+        micListening = false
         confirmDeferred?.complete(false)
         pendingConfirmation = null
         isExecuting = false

@@ -1,11 +1,13 @@
 package com.auroraos.assistant
 
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import android.service.voice.VoiceInteractionService
 import android.service.voice.VoiceInteractionSession
 import android.service.voice.VoiceInteractionSessionService
 import android.view.View
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -23,13 +25,24 @@ class AuroraVoiceInteractionSession(context: Context) : VoiceInteractionSession(
             orientation = LinearLayout.VERTICAL
             setPadding(48, 48, 48, 48)
             addView(TextView(context).apply {
-                text = "Aurora Assistant Active — Speak or tap to open full assistant."
-                textSize = 18f
+                text = "Aurora Assistant"
+                textSize = 20f
+            })
+            addView(Button(context).apply {
+                text = "Open Aurora Assistant"
+                setOnClickListener {
+                    startAssistantActivity(
+                        Intent(context, MainActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                    finish()
+                }
             })
         }
     }
 
-    override fun onShow(args: Bundle?, showFlags: Int) {
-        super.onShow(args, showFlags)
+    override fun onHide() {
+        super.onHide()
+        finish()
     }
 }

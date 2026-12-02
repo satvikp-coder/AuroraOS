@@ -15,7 +15,8 @@ data class ToolDefinition(
     val riskLevel: RiskLevel,
     val requiresConfirmation: Boolean,
     val requiredPermissions: List<String> = emptyList(),
-    val timeoutMs: Long = 10_000L
+    val timeoutMs: Long = 10_000L,
+    val supported: Boolean = true
 )
 
 object ToolRegistry {
@@ -73,7 +74,8 @@ object ToolRegistry {
                 ArgSpec("body", required = true, maxLength = 4096)
             ),
             riskLevel = RiskLevel.MODERATE,
-            requiresConfirmation = false
+            requiresConfirmation = false,
+            supported = true
         ),
         ToolDefinition(
             name = "send_email",
@@ -84,7 +86,8 @@ object ToolRegistry {
                 ArgSpec("body", required = true, maxLength = 4096)
             ),
             riskLevel = RiskLevel.HIGH,
-            requiresConfirmation = true
+            requiresConfirmation = true,
+            supported = false
         ),
         ToolDefinition(
             name = "create_timer",
@@ -105,7 +108,8 @@ object ToolRegistry {
                 ArgSpec("when", required = false, maxLength = 128)
             ),
             riskLevel = RiskLevel.MODERATE,
-            requiresConfirmation = false
+            requiresConfirmation = false,
+            supported = false
         ),
         ToolDefinition(
             name = "open_settings",
@@ -119,7 +123,8 @@ object ToolRegistry {
             description = "Read a user-selected document via Storage Access Framework content URI.",
             args = listOf(ArgSpec("uri", required = true, maxLength = 2048)),
             riskLevel = RiskLevel.MODERATE,
-            requiresConfirmation = false
+            requiresConfirmation = false,
+            supported = false
         ),
         ToolDefinition(
             name = "accessibility_action",

@@ -36,7 +36,10 @@ fun AuroraAssistantApp(
     onConfirmStep: (Boolean) -> Unit,
     onUpdateSettings: (AssistantSettings) -> Unit,
     onClearHistory: () -> Unit,
-    onOpenAccessibilitySettings: () -> Unit
+    onOpenAccessibilitySettings: () -> Unit,
+    isDefaultAssistant: Boolean = false,
+    assistantRoleSupported: Boolean = false,
+    onRequestDefaultAssistant: () -> Unit = {}
 ) {
     var tab by remember { mutableStateOf(AuroraTab.ASSISTANT) }
     var input by remember { mutableStateOf("") }
@@ -70,8 +73,11 @@ fun AuroraAssistantApp(
                         )
                         AuroraTab.SETTINGS -> SettingsPane(
                             settings = settings,
+                            isDefaultAssistant = isDefaultAssistant,
+                            assistantRoleSupported = assistantRoleSupported,
                             onUpdateSettings = onUpdateSettings,
                             onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                            onRequestDefaultAssistant = onRequestDefaultAssistant,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -320,8 +326,11 @@ private fun HistoryPane(
 @Composable
 private fun SettingsPane(
     settings: AssistantSettings,
+    isDefaultAssistant: Boolean,
+    assistantRoleSupported: Boolean,
     onUpdateSettings: (AssistantSettings) -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
+    onRequestDefaultAssistant: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
@@ -371,6 +380,24 @@ private fun SettingsPane(
                 Spacer(Modifier.height(8.dp))
                 Button(onClick = onOpenAccessibilitySettings) {
                     Text("Open Android Accessibility Settings")
+                }
+            }
+        }
+        item {
+            Column(modifier = Modifier.fillMaxWidth().auroraGlassCard().padding(14.dp)) {
+                Text("Default Digital Assistant", fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    when {
+                        isDefaultAssistant -> "Aurora is currently set as your default digital assistant."
+                        assistantRoleSupported -> "Set Aurora as your default assistant to invoke it via supported system gestures."
+                        else -> "Assistant role prompt unavailable; use Android Voice Input settings."
+                    },
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = onRequestDefaultAssistant, enabled = !isDefaultAssistant) {
+                    Text(if (isDefaultAssistant) "Default Assistant Active" else "Set Aurora as default assistant")
                 }
             }
         }

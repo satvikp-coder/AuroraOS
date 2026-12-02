@@ -30,6 +30,10 @@ class ActionBroker(
         val def = ToolRegistry.get(call.toolName)
             ?: return ValidationResult(false, "Unknown or unauthorized tool: ${call.toolName}")
 
+        if (!def.supported) {
+            return ValidationResult(false, "Tool '${def.name}' is not yet supported in this build.")
+        }
+
         if (fromUntrustedContent && def.riskLevel != RiskLevel.LOW) {
             return ValidationResult(false, "Untrusted content cannot invoke ${def.riskLevel} risk tool '${def.name}'")
         }

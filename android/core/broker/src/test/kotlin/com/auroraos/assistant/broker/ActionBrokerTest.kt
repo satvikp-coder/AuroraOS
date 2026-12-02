@@ -50,14 +50,14 @@ class ActionBrokerTest {
     }
 
     @Test
-    fun `high-risk send_email requires confirmation and cancels when denied`() = runTest {
-        val broker = ActionBroker(okExecutor)
+    fun `high-risk accessibility_action requires confirmation and cancels when denied`() = runTest {
+        val broker = ActionBroker(okExecutor, accessibilityEnabled = { true })
         val plan = TaskPlanner.planFromCommand("Open Chrome").copy(
             steps = listOf(
                 com.auroraos.assistant.model.PlannedStep(
                     stepIndex = 0,
-                    call = ToolCall("s1", "send_email", mapOf("to" to "a@b.com", "subject" to "Hi", "body" to "Test")),
-                    description = "Send email",
+                    call = ToolCall("s1", "accessibility_action", mapOf("action_type" to "click", "target" to "Play")),
+                    description = "Click Play",
                     riskLevel = com.auroraos.assistant.model.RiskLevel.HIGH,
                     requiresConfirmation = true
                 )
@@ -67,6 +67,13 @@ class ActionBrokerTest {
         assertTrue(denied.isCancelled)
         assertEquals(StepStatus.CANCELLED, denied.steps[0].status)
         assertEquals(0, okExecutor.executed.size)
+    }
+
+    @Test
+    fun `unsupported tools send_email and create_reminder are rejected`() {
+        val broker = ActionBroker(okExecutor)
+        assertFalse(broker.validateCall(ToolCall("1", "send_email", mapOf("to" to "a@b.com", "subject" to "Hi", "body" to "Test"))).valid)
+        assertFalse(broker.validateCall(ToolCall("2", "create_reminder", mapOf("title" to "Call"))).valid)
     }
 
     @Test

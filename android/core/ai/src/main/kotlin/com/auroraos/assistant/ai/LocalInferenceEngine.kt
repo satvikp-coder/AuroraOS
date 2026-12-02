@@ -41,9 +41,12 @@ interface LocalInferenceEngine {
 }
 
 /**
- * Offline-first local AI backend (Qwen3-0.6B GGUF-ready).
- * Never falls back to cloud APIs. When no GGUF weights are imported or when
- * memory is shed, routes deterministically through TaskPlanner.
+ * Offline-first deterministic rule-based assistant backend.
+ *
+ * NOTE: No native GGUF / llama.cpp Qwen3-0.6B inference runtime is bundled yet.
+ * loadModel() validates user-imported GGUF files and RAM budgets; generatePlan()
+ * and streamResponse() route deterministically through TaskPlanner with zero
+ * cloud fallback.
  */
 class Qwen3LocalBackend : LocalInferenceEngine {
     override var state: ModelState = ModelState.UNLOADED
