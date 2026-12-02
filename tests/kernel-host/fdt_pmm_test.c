@@ -359,6 +359,90 @@ static void fwcfg_tests(void)
     { uint8_t bad[64] = { 0 }; CHECK("an invalid blob is rejected", fdt_fwcfg_mmio(bad, v, 4) < 0); }
 }
 
+static void add_uart(struct fb *b, const char *name, const char *compat, uint32_t compat_len,
+                     int ac, int sc, uint64_t base, uint64_t size,
+                     int has_shift, uint32_t shift, const uint32_t *irq, int nirq, const char *status)
+{
+    uint64_t v[2] = { base, size };
+    fb_begin(b, name);
+    fb_prop(b, "compatible", compat, compat_len);
+    fb_reg(b, "reg", ac, sc, v, 1);
+    if (has_shift) fb_u32(b, "reg-shift", shift);
+    if (nirq) fb_cells(b, "interrupts", irq, nirq);
+    if (status) fb_prop(b, "status", status, (uint32_t)strlen(status) + 1);
+    fb_end(b);
+}
+
+static void console_tests(void)
+{
+    struct fb b; struct fdt_console c; int rc;
+    static const uint32_t mtk_irq[3] = { 0, 91, 4 };
+    printf("-- serial console discovery --\n");
+
+    base_open(&b, 2, 2, 0x40000000ULL, 0x10000000ULL); base_close(&b);
+    rc = fdt_console_parse(b.out, &c);
+    CHECK("a tree without a UART node yields reg_size 0", rc == FDT_OK && c.reg_base == 0 && c.reg_size == 0);
+
+    base_open(&b, 2, 2, 0x40000000ULL, 0x10000000ULL);
+    add_uart(&b, "uart0@11002000", "mediatek,mt6765-uart\0mediatek,mt6577-uart", 41,
+             2, 2, 0x11002000ULL, 0x400ULL, 1, 2, mtk_irq, 3, 0);
+    base_close(&b);
+    rc = fdt_console_parse(b.out, &c);
+    CHECK("mt6765 uart0 parses as CONSOLE_8250_32 with is_mtk=1, shift=2, irq=123",
+          rc == FDT_OK && c.kind == CONSOLE_8250_32 && c.reg_base == 0x11002000ULL &&
+          c.reg_size == 0x400ULL && c.reg_shift == 2 && c.is_mtk == 1 && c.irq_intid == 123);
+
+    base_open(&b, 2, 2, 0x40000000ULL, 0x10000000ULL);
+    add_uart(&b, "uart0@11002000", "mediatek,mt6577-uart", 21,
+             2, 2, 0x11002000ULL, 0x400ULL, 0, 0, 0, 0, 0);
+    base_close(&b);
+    rc = fdt_console_parse(b.out, &c);
+    CHECK("mtk uart without reg-shift defaults reg_shift to 2",
+          rc == FDT_OK && c.kind == CONSOLE_8250_32 && c.is_mtk == 1 && c.reg_shift == 2 && c.irq_intid == 0);
+
+    base_open(&b, 2, 2, 0x40000000ULL, 0x10000000ULL);
+    add_uart(&b, "pl011@09000000", "arm,pl011", 10,
+             2, 2, 0x09000000ULL, 0x1000ULL, 0, 0, 0, 0, 0);
+    base_close(&b);
+    rc = fdt_console_parse(b.out, &c);
+    CHECK("pl011@09000000 parses as CONSOLE_PL011 with is_mtk=0 and shift=0",
+          rc == FDT_OK && c.kind == CONSOLE_PL011 && c.reg_base == 0x09000000ULL &&
+          c.reg_size == 0x1000ULL && c.reg_shift == 0 && c.is_mtk == 0);
+
+    base_open(&b, 2, 2, 0x40000000ULL, 0x10000000ULL);
+    add_uart(&b, "serial@3f80000", "ns16550a", 9,
+             2, 2, 0x03f80000ULL, 0x100ULL, 0, 0, 0, 0, 0);
+    base_close(&b);
+    rc = fdt_console_parse(b.out, &c);
+    CHECK("ns16550a parses as CONSOLE_8250_32 with is_mtk=0 and shift=0",
+          rc == FDT_OK && c.kind == CONSOLE_8250_32 && c.reg_base == 0x03f80000ULL &&
+          c.reg_size == 0x100ULL && c.reg_shift == 0 && c.is_mtk == 0);
+
+    base_open(&b, 2, 2, 0x40000000ULL, 0x10000000ULL);
+    add_uart(&b, "uart0@11002000", "mediatek,mt6765-uart\0mediatek,mt6577-uart", 41,
+             2, 2, 0x11002000ULL, 0x400ULL, 1, 2, 0, 0, "disabled");
+    add_uart(&b, "uart1@11003000", "mediatek,mt6765-uart\0mediatek,mt6577-uart", 41,
+             2, 2, 0x11003000ULL, 0x400ULL, 1, 2, 0, 0, "okay");
+    base_close(&b);
+    rc = fdt_console_parse(b.out, &c);
+    CHECK("disabled UART node is skipped in favor of enabled node",
+          rc == FDT_OK && c.kind == CONSOLE_8250_32 && c.reg_base == 0x11003000ULL && c.is_mtk == 1);
+
+    base_open(&b, 2, 2, 0x40000000ULL, 0x10000000ULL);
+    fb_begin(&b, "soc"); fb_u32(&b, "#address-cells", 1); fb_u32(&b, "#size-cells", 1);
+    add_uart(&b, "serial@11002000", "mediatek,mt6765-uart", 21,
+             1, 1, 0x11002000ULL, 0x400ULL, 1, 2, mtk_irq, 3, 0);
+    fb_end(&b);
+    base_close(&b);
+    rc = fdt_console_parse(b.out, &c);
+    CHECK("nested /soc UART uses parent 1/1 cells",
+          rc == FDT_OK && c.kind == CONSOLE_8250_32 && c.reg_base == 0x11002000ULL &&
+          c.reg_size == 0x400ULL && c.is_mtk == 1 && c.irq_intid == 123);
+
+    CHECK("NULL arguments are rejected", fdt_console_parse(0, &c) == FDT_ERR_NULL && fdt_console_parse(b.out, 0) == FDT_ERR_NULL);
+    { uint8_t bad[64] = { 0 }; CHECK("invalid blob is rejected", fdt_console_parse(bad, &c) < 0); }
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 3 && !strcmp(argv[1], "--emit")) {
@@ -380,6 +464,7 @@ int main(int argc, char **argv)
     platform_tests();
     virtio_tests();
     fwcfg_tests();
+    console_tests();
     pmm_tests();
     printf("\n== Summary ==\nPassed: %d\nFailed: %d\n", passed, failed);
     return failed ? 1 : 0;

@@ -327,3 +327,122 @@ int fdt_virtio_mmio(const void *fdt, struct fdt_virtio *out, int max) { return f
 /* fw_cfg MMIO nodes ("qemu,fw-cfg-mmio"); only top-level nodes with a reg property are reported. */
 int fdt_fwcfg_mmio(const void *fdt, struct fdt_virtio *out, int max) { return fdt_mmio_nodes(fdt, "qemu,fw-cfg-mmio", out, max); }
 
+/* ------------------------------------------------------------------------------------------------
+ * Serial console discovery: PL011 ("arm,pl011") and 8250/MediaTek UARTs ("mediatek,mt6765-uart",
+ * "mediatek,mt6577-uart", "ns16550a"). Skips nodes with status = "disabled".
+ * ---------------------------------------------------------------------------------------------- */
+int fdt_console_parse(const void *fdt, struct fdt_console *out)
+{
+    struct fdt_info scratch;
+    if (!out) return FDT_ERR_NULL;
+    out->kind = CONSOLE_PL011;
+    out->reg_base = 0;
+    out->reg_size = 0;
+    out->reg_shift = 0;
+    out->irq_intid = 0;
+    out->is_mtk = 0;
+
+    int rc = fdt_parse(fdt, &scratch);
+    if (rc) return rc;
+
+    const uint8_t *b = (const uint8_t *)fdt;
+    uint32_t off_struct = be32(b + 8), off_str = be32(b + 12), size_str = be32(b + 32), size_struct = be32(b + 36);
+    uint32_t ac[FDT_MAX_DEPTH + 1];
+    uint32_t sc[FDT_MAX_DEPTH + 1];
+    struct {
+        const uint8_t *reg;
+        const uint8_t *irq;
+        uint32_t reg_len;
+        uint32_t irq_len;
+        uint32_t reg_shift;
+        uint8_t matched;
+        uint8_t kind;
+        uint8_t is_mtk;
+        uint8_t disabled;
+        uint8_t has_shift;
+    } st[FDT_MAX_DEPTH + 1];
+    ac[0] = 2;
+    sc[0] = 1;
+    int depth = 0;
+    uint32_t o = off_struct, end = off_struct + size_struct;
+
+    while ((uint64_t)o + 4 <= end) {
+        uint32_t tok = be32(b + o); o += 4;
+        if (tok == FDT_BEGIN_NODE) {
+            const char *name = (const char *)(b + o); uint32_t len = 0;
+            while ((uint64_t)o + len < end && name[len]) len++;
+            if (++depth > FDT_MAX_DEPTH) return FDT_ERR_STRUCT;
+            ac[depth] = 2;
+            sc[depth] = 1;
+            st[depth].reg = 0;
+            st[depth].irq = 0;
+            st[depth].reg_len = 0;
+            st[depth].irq_len = 0;
+            st[depth].reg_shift = 0;
+            st[depth].matched = 0;
+            st[depth].kind = CONSOLE_PL011;
+            st[depth].is_mtk = 0;
+            st[depth].disabled = 0;
+            st[depth].has_shift = 0;
+            o += (len + 1 + 3) & ~3u;
+        } else if (tok == FDT_END_NODE) {
+            if (depth <= 0) return FDT_ERR_STRUCT;
+            if (st[depth].matched && !st[depth].disabled && st[depth].reg) {
+                uint32_t pac = ac[depth - 1], psc = sc[depth - 1];
+                uint32_t tuple = 4 * (pac + psc);
+                if (pac < 1 || pac > 2 || psc < 1 || psc > 2 || st[depth].reg_len < tuple) return FDT_ERR_CELLS;
+                uint64_t base = cells(st[depth].reg, pac);
+                uint64_t size = cells(st[depth].reg + 4 * pac, psc);
+                if (size == 0 || base + size < base) return FDT_ERR_RESERVATION;
+                out->kind = st[depth].kind;
+                out->reg_base = base;
+                out->reg_size = size;
+                out->reg_shift = st[depth].has_shift ? st[depth].reg_shift : (st[depth].is_mtk ? 2u : 0u);
+                out->irq_intid = (st[depth].irq && st[depth].irq_len >= 12 && be32(st[depth].irq) == 0)
+                                 ? 32u + be32(st[depth].irq + 4) : 0u;
+                out->is_mtk = st[depth].is_mtk;
+                return FDT_OK;
+            }
+            depth--;
+        } else if (tok == FDT_PROP) {
+            uint32_t len = be32(b + o), noff = be32(b + o + 4); o += 8;
+            const char *pname = (const char *)(b + off_str + noff);
+            const uint8_t *val = b + o;
+            if (noff < size_str && depth > 0) {
+                if (streq(pname, "#address-cells") && len == 4) ac[depth] = be32(val);
+                else if (streq(pname, "#size-cells") && len == 4) sc[depth] = be32(val);
+                else if (streq(pname, "compatible")) {
+                    if (has_string(val, len, "mediatek,mt6765-uart") || has_string(val, len, "mediatek,mt6577-uart")) {
+                        st[depth].matched = 1;
+                        st[depth].kind = CONSOLE_8250_32;
+                        st[depth].is_mtk = 1;
+                    } else if (has_string(val, len, "ns16550a")) {
+                        st[depth].matched = 1;
+                        st[depth].kind = CONSOLE_8250_32;
+                        st[depth].is_mtk = 0;
+                    } else if (has_string(val, len, "arm,pl011")) {
+                        st[depth].matched = 1;
+                        st[depth].kind = CONSOLE_PL011;
+                        st[depth].is_mtk = 0;
+                    }
+                } else if (streq(pname, "status") && has_string(val, len, "disabled")) {
+                    st[depth].disabled = 1;
+                } else if (streq(pname, "reg")) {
+                    st[depth].reg = val;
+                    st[depth].reg_len = len;
+                } else if (streq(pname, "reg-shift") && len == 4) {
+                    st[depth].reg_shift = be32(val);
+                    st[depth].has_shift = 1;
+                } else if (streq(pname, "interrupts")) {
+                    st[depth].irq = val;
+                    st[depth].irq_len = len;
+                }
+            }
+            o += (len + 3) & ~3u;
+        } else if (tok == FDT_END) {
+            break;
+        }
+    }
+    return FDT_OK;
+}
+
