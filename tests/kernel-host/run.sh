@@ -182,3 +182,5 @@ cc $CFLAGS -o "$OUT/speech_eval_test" "$ROOT/tests/kernel-host/speech_eval_test.
 "$OUT/speech_eval_test"
 cc $CFLAGS -o "$OUT/aura_infer_svc_test" "$ROOT/tests/kernel-host/aura_infer_svc_test.c" "$ROOT/kernel/ui/aura_cmd.c"
 "$OUT/aura_infer_svc_test"
+cc $CFLAGS -o "$OUT/gpt_test" "$ROOT/tests/kernel-host/gpt_test.c"
+"$OUT/gpt_test"
