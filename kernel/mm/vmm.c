@@ -35,6 +35,21 @@
 static uint64_t *l1;
 static struct mm_policy policy;
 static int last_denial;
+static uint64_t boot_con_base = 0x09000000ULL;
+static uint64_t boot_con_size = PAGE_SIZE;
+
+void vmm_set_boot_console(uint64_t base, uint64_t size)
+{
+    uint64_t pg_base = base & ~(uint64_t)(PAGE_SIZE - 1);
+    uint64_t end = base + (size ? size : PAGE_SIZE);
+    if (end < base) return;
+    uint64_t pg_end = (end + PAGE_SIZE - 1) & ~(uint64_t)(PAGE_SIZE - 1);
+    uint64_t pg_sz = pg_end - pg_base;
+    if (pg_sz < PAGE_SIZE) pg_sz = PAGE_SIZE;
+    if (pg_sz > 64ULL * PAGE_SIZE) pg_sz = 64ULL * PAGE_SIZE;
+    boot_con_base = pg_base;
+    boot_con_size = pg_sz;
+}
 
 /* RO attribute bits: Normal WB, read-only at EL1, no EL0 access, PXN, UXN */
 #define RO_ATTR_BITS  (PTE_ATTRIDX(1) | PTE_SH_INNER | PTE_AF | PTE_PXN | PTE_UXN | PTE_AP_RO)
@@ -285,10 +300,10 @@ int vmm_init(void)
         if (mm_policy_add_nomap(&policy, nomap[i].start, nomap[i].end - nomap[i].start)) return VMM_ERR_POLICY;
     /* Only the console UART is a boot-time window. Other devices (the interrupt controller, ...) are
      * declared by their drivers via vmm_register_mmio() using addresses from the device tree. */
-    if (vmm_register_mmio(0x09000000ULL, PAGE_SIZE)) return VMM_ERR_POLICY;
+    if (vmm_register_mmio(boot_con_base, boot_con_size)) return VMM_ERR_POLICY;
 
-    /* Boot console: the PL011 UART page (QEMU virt). */
-    if (vmm_map(0x09000000ULL, 0x09000000ULL, PAGE_SIZE, VMM_ATTR_DEVICE)) return -3;
+    /* Boot console: FDT-discovered UART page (defaults to QEMU virt PL011 0x09000000). */
+    if (vmm_map(boot_con_base, boot_con_base, boot_con_size, VMM_ATTR_DEVICE)) return -3;
 
     /* RAM, section by section. The stack guard page is intentionally not mapped. */
     uintptr_t rb = pmm_ram_base(), re = pmm_ram_end();

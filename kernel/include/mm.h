@@ -178,6 +178,7 @@ int      vmm_last_denial(void);                    /* MMP_DENY_* reason of the m
 int      vmm_register_mmio(uint64_t addr, uint64_t size); /* declare a device window (only Device mappings may target it) */
 
 int      vmm_add_nomap(uint64_t addr, uint64_t size);   /* device-tree no-map region: left unmapped (call before vmm_init) */
+void     vmm_set_boot_console(uint64_t base, uint64_t size); /* FDT-discovered boot UART window (call before vmm_init) */
 int      vmm_pa_bits(void);                       /* implemented physical address width */
 int      vmm_init(void);                         /* build identity tables (MMU still off) */
 void     vmm_enable(void);                       /* turn the MMU on */
