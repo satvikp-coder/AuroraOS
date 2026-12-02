@@ -114,6 +114,29 @@ int main(void)
     aura_svc_handle(&svc, &req, fake_model, &(int){1}, test_unload, 0, &resp);
     CHECK("unauthenticated model falls back", resp.status == AURA_SVC_OK_FALLBACK && resp.has_intent == 0);
 
+    /* 11. Status, allow_model=0, and invalid request bounds */
+    req.req_id = 11; req.op = AURA_SVC_STATUS;
+    aura_svc_handle(&svc, &req, fake_model, &(int){1}, test_unload, 0, &resp);
+    CHECK("status reports resident", resp.status == AURA_SVC_OK_MODEL && resp.progress_pct == 100u);
+
+    aura_svc_init(&svc, &caps, 1024u * 1024u, 256u * 1024u, 1u);
+    ms_try_load(&svc.shed, 10u * 1024u * 1024u, 4u * 1024u * 1024u);
+    req.req_id = 12; req.op = AURA_SVC_SUBMIT; req.flags = 0; req.len = 12;
+    aura_svc_handle(&svc, &req, fake_model, &(int){1}, test_unload, 0, &resp);
+    CHECK("allow_model=0 falls back even when resident", resp.status == AURA_SVC_OK_FALLBACK && resp.has_intent == 0);
+
+    req.req_id = 0;
+    aura_svc_handle(&svc, &req, fake_model, &(int){1}, test_unload, 0, &resp);
+    CHECK("req_id=0 rejected", resp.status == AURA_SVC_E_BAD_REQ);
+
+    req.req_id = 13; req.op = AURA_SVC_SUBMIT; req.len = AURA_SVC_PROMPT_MAX + 1u;
+    aura_svc_handle(&svc, &req, fake_model, &(int){1}, test_unload, 0, &resp);
+    CHECK("oversize prompt rejected", resp.status == AURA_SVC_E_BAD_REQ);
+
+    req.req_id = 14; req.op = 99; req.len = 4;
+    aura_svc_handle(&svc, &req, fake_model, &(int){1}, test_unload, 0, &resp);
+    CHECK("unknown op rejected", resp.status == AURA_SVC_E_BAD_REQ);
+
     printf("aura_infer_svc: %d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;
 }
