@@ -23,13 +23,66 @@ int jadard_touch_init(struct jadard_touch_dev *dev, struct input_state *in,
     dev->max_fingers = JADARD_MAX_FINGERS;
     dev->active_slots = 0;
     dev->input = in;
+    dev->bus_ops = NULL;
+    dev->bus_ctx = NULL;
     dev->packets_ok = 0;
     dev->packets_bad_csum = 0;
     dev->packets_ignored = 0;
+    dev->bus_errors = 0;
 
     if (input_set_axis(in, ABS_X, 0, (int32_t)width) != 0) return -1;
     if (input_set_axis(in, ABS_Y, 0, (int32_t)height) != 0) return -1;
     return 0;
+}
+
+int jadard_touch_bind_bus(struct jadard_touch_dev *dev,
+                          const struct jadard_bus_ops *ops, void *ctx)
+{
+    if (!dev || !ops || !ops->read_packet) {
+        return -1;
+    }
+    dev->bus_ops = ops;
+    dev->bus_ctx = ctx;
+    return 0;
+}
+
+int jadard_touch_reset(struct jadard_touch_dev *dev)
+{
+    if (!dev || !dev->bus_ops || !dev->bus_ops->reset_gpio) {
+        if (dev) dev->bus_errors++;
+        return -1;
+    }
+    if (dev->bus_ops->reset_gpio(dev->bus_ctx) != 0) {
+        dev->bus_errors++;
+        return -1;
+    }
+    return 0;
+}
+
+int jadard_touch_poll_bus(struct jadard_touch_dev *dev)
+{
+    if (!dev || !dev->input) {
+        if (dev) dev->bus_errors++;
+        return -1;
+    }
+    if (!dev->bus_ops || !dev->bus_ops->read_packet) {
+        dev->bus_errors++;
+        return -1;
+    }
+
+    uint8_t pkt[JADARD_PKT_LEN];
+    size_t out_len = 0;
+    if (dev->bus_ops->read_packet(dev->bus_ctx, pkt, sizeof pkt, &out_len) != 0) {
+        dev->bus_errors++;
+        return -1;
+    }
+    if (dev->bus_ops->irq_ack) {
+        if (dev->bus_ops->irq_ack(dev->bus_ctx) != 0) {
+            dev->bus_errors++;
+            return -1;
+        }
+    }
+    return jadard_touch_feed_report(dev, pkt, out_len);
 }
 
 int jadard_touch_feed_report(struct jadard_touch_dev *dev, const uint8_t *pkt, size_t len)
