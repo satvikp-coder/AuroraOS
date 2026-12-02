@@ -24,20 +24,26 @@ class AndroidSpeechToTextEngine(private val context: Context) : SpeechToTextEngi
     private var recognizer: SpeechRecognizer? = null
 
     override val isAvailable: Boolean
-        get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+        get() = SpeechRecognizer.isRecognitionAvailable(context) ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
 
     override suspend fun recognizeOnce(): String? = suspendCancellableCoroutine { cont ->
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-            !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
-        ) {
+        val useOnDevice = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+        if (!useOnDevice && !SpeechRecognizer.isRecognitionAvailable(context)) {
             cont.resume(null)
             return@suspendCancellableCoroutine
         }
-        val sr = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        val sr = if (useOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        } else {
+            SpeechRecognizer.createSpeechRecognizer(context)
+        }
         recognizer = sr
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
         sr.setRecognitionListener(object : RecognitionListener {
