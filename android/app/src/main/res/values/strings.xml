@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Aurora Assistant</string>
+    <string name="accessibility_service_label">Aurora Optional UI Automation</string>
+    <string name="accessibility_service_desc">Optional, user-controlled cross-app automation for Aurora Assistant. Never bypasses lock screens, permission dialogs, or payments.</string>
+</resources>
