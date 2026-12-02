@@ -150,6 +150,30 @@ int main(void)
     fresh(); for (int r = 0; r < 500; r++) { key(30, 1); (void)pop1(); (void)pop1(); key(30, 0); (void)pop1(); }
     CHECK("ring wraparound over 1500 push/pop cycles leaves an empty, consistent queue", S.count == 0 && S.st.dropped_out == 0 && S.head < INPUT_QUEUE_LEN);
 
+    /* --- Type-B multitouch (jadard-touchscreen 720x1600 geometry) --- */
+    input_init(&S, 720, 1600);
+    input_set_axis(&S, ABS_X, 0, 720);
+    input_set_axis(&S, ABS_Y, 0, 1600);
+    input_feed(&S, EV_ABS, ABS_MT_SLOT, 0);
+    input_feed(&S, EV_ABS, ABS_MT_TRACKING_ID, 42);
+    input_feed(&S, EV_ABS, ABS_MT_POSITION_X, 360);
+    input_feed(&S, EV_ABS, ABS_MT_POSITION_Y, 800);
+    key(BTN_TOUCH, 1);
+    syn();
+    e = pop1(); struct input_event e2 = pop1();
+    CHECK("MT primary slot touch scales to 720x1600 and emits move + down",
+          e.kind == IN_PTR_MOVE && e.x == 359 && e.y == 799 && e2.kind == IN_PTR_DOWN && e2.key == BTN_TOUCH);
+    input_feed(&S, EV_ABS, ABS_MT_SLOT, 1);
+    input_feed(&S, EV_ABS, ABS_MT_POSITION_X, 50);
+    input_feed(&S, EV_ABS, ABS_MT_POSITION_Y, 50);
+    syn();
+    CHECK("secondary MT slot does not move primary pointer", pop1().kind == IN_NONE);
+    input_feed(&S, EV_ABS, ABS_MT_SLOT, 0);
+    input_feed(&S, EV_ABS, ABS_MT_TRACKING_ID, -1);
+    syn();
+    e = pop1();
+    CHECK("MT tracking_id -1 releases primary touch", e.kind == IN_PTR_UP && e.key == BTN_TOUCH && S.button == 0);
+
     printf("input_core: %d passed, %d failed\n", passed, failed);
     return failed ? 1 : 0;
 }

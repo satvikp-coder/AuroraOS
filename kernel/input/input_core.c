@@ -31,6 +31,7 @@ void input_init(struct input_state *s, uint32_t width, uint32_t height)
     for (uint32_t i = 0; i < sizeof *s; i++) p[i] = 0;
     s->width = width; s->height = height;
     s->px = (int32_t)(width / 2); s->py = (int32_t)(height / 2);
+    s->mt_tracking_id = -1;
 }
 
 int input_set_axis(struct input_state *s, uint32_t axis, int32_t min, int32_t max)
@@ -82,6 +83,7 @@ void input_reset(struct input_state *s)
 {
     for (uint32_t i = 0; i < sizeof s->held; i++) s->held[i] = 0;
     s->mods = 0; s->button = 0; s->pending_move = 0;
+    s->mt_slot = 0; s->mt_tracking_id = -1;
     s->st.resets++;
 }
 
@@ -98,7 +100,7 @@ static void flush_move(struct input_state *s)
 static void on_key(struct input_state *s, uint16_t code, int32_t value)
 {
     if (code > INPUT_MAX_KEY || value < 0 || value > 2) { s->st.ignored++; return; }
-    if (code == BTN_LEFT) {
+    if (code == BTN_LEFT || code == BTN_TOUCH) {
         flush_move(s);                                  /* a press happens where the pointer is NOW, not at the previous report */
         if (value == 1 && !s->button) { s->button = 1; push(s, mk(s, IN_PTR_DOWN, code)); }
         else if (value == 0 && s->button) { s->button = 0; push(s, mk(s, IN_PTR_UP, code)); }
@@ -127,6 +129,28 @@ static void on_key(struct input_state *s, uint16_t code, int32_t value)
 
 static void on_abs(struct input_state *s, uint16_t code, int32_t value)
 {
+    if (code == ABS_MT_SLOT) {
+        if (value < 0 || value >= 16) { s->st.ignored++; return; }
+        s->mt_slot = (uint8_t)value;
+        return;
+    }
+    if (code == ABS_MT_TRACKING_ID) {
+        if (s->mt_slot != 0) return;
+        s->mt_tracking_id = value;
+        if (value < 0 && s->button) {
+            flush_move(s);
+            s->button = 0;
+            push(s, mk(s, IN_PTR_UP, BTN_TOUCH));
+        }
+        return;
+    }
+    if (code == ABS_MT_POSITION_X || code == ABS_MT_POSITION_Y) {
+        if (s->mt_slot != 0) return;
+        uint32_t axis = (code == ABS_MT_POSITION_X) ? 0u : 1u;
+        if (!s->ax[axis].valid) { s->st.ignored++; return; }
+        s->raw[axis] = value; s->have_raw[axis] = 1; s->pending_move = 1;
+        return;
+    }
     if (code > ABS_Y || !s->ax[code].valid) { s->st.ignored++; return; }
     s->raw[code] = value; s->have_raw[code] = 1; s->pending_move = 1;
 }
