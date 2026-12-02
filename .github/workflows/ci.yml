@@ -75,7 +75,7 @@ jobs:
       - name: Install ARM64 cross-toolchain and QEMU
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu qemu-system-arm make
+          sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu qemu-system-arm make pulseaudio
       - name: Verify toolchain executables
         run: |
           aarch64-linux-gnu-gcc --version | head -1
@@ -111,7 +111,7 @@ jobs:
       - name: Install QEMU
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu qemu-system-arm make
+          sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu qemu-system-arm make pulseaudio
       - name: Build kernel
         run: |
           chmod +x build.sh
@@ -278,6 +278,10 @@ jobs:
         run: |
           chmod +x tests/qemu/aura-infer-svc-tests.sh
           ./tests/qemu/aura-infer-svc-tests.sh
+      - name: Run full Voice -> Speech -> Aura -> Broker -> TTS E2E tests (live virtio-sound PCM16 capture, VAD, Aura service, Action Broker, TTS, cancel/RX, lock/replay/S3 rejection)
+        run: |
+          chmod +x tests/qemu/voice-aura-e2e-tests.sh
+          ./tests/qemu/voice-aura-e2e-tests.sh
 
   # ---------------- Repo integrity ----------------
   repo-integrity:

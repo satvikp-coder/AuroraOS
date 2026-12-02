@@ -5,9 +5,12 @@
  *   1. Silence frames stop at VAD (SA_SILENCE).
  *   2. Multi-command voice recognition ("open home", "open notes", "timer 5 minutes")
  *      routes through aura_svc_handle() (deterministic fast-path) + bp_decide() + tts_synthesize().
- *   3. Locked-session voice command is denied fail-closed ("Denied").
- *   4. Replayed nonce is denied fail-closed ("Denied").
- *   5. Forged S3 escalation from model proposal is rejected fail-closed (AURA_SVC_REJECTED).
+ *   3. Voice turn cancellation (AURA_SVC_CANCEL + clean audio RX state).
+ *   4. Additional live voice workflow command ("open settings") through
+ *      aura_svc_handle() + bp_decide() + tts_synthesize() + AUDIO_OP_PLAY_TTS.
+ *   5. Locked-session voice command is denied fail-closed ("Denied").
+ *   6. Replayed nonce is denied fail-closed ("Denied").
+ *   7. Forged S3 escalation from model proposal is rejected fail-closed (AURA_SVC_REJECTED).
  */
 #include "common.h"
 #include <stdint.h>
@@ -162,6 +165,57 @@ void __attribute__((section(".text._start"))) _start(u64 slot, u64 serial)
     }
 
     if (!saw_silence || !saw_home || !saw_notes || !saw_timer) quit(3);
+
+    /* Verify voice turn cancellation (AURA_SVC_CANCEL) + clean audio RX state */
+    struct aura_svc_req creq;
+    struct aura_svc_resp cresp;
+    memset(&creq, 0, sizeof(creq));
+    creq.req_id = 77u;
+    creq.op = AURA_SVC_CANCEL;
+    aura_svc_handle(&svc, &creq, forged_s3_model, 0, 0, 0, &cresp);
+    if (cresp.status != AURA_SVC_CANCELLED || cresp.has_intent) quit(4);
+
+    creq.op = AURA_SVC_SUBMIT;
+    creq.len = 13u;
+    creq.flags = 1u;
+    memcpy(creq.prompt, "open settings", 13u);
+    aura_svc_handle(&svc, &creq, forged_s3_model, 0, 0, 0, &cresp);
+    if (cresp.status != AURA_SVC_CANCELLED || cresp.has_intent) quit(4);
+
+    audio_vad_init(&vst, &vcfg);
+    for (;;) {
+        i64 rrc = sc(SYS_AUDIO, AUDIO_OP_CAP_READ, (i64)slot, (i64)serial, (i64)pcm, 0);
+        if (rrc == AE_EAGAIN) {
+            sc(SYS_YIELD, 0, 0, 0, 0, 0);
+            continue;
+        }
+        if (rrc != (i64)AUDIO_READ_BYTES) quit(2);
+        break;
+    }
+    say("voice_e2e: cancel + RX clean PASS");
+
+    /* Additional live voice workflow command ("open settings") */
+    creq.req_id = 78u;
+    aura_svc_handle(&svc, &creq, forged_s3_model, 0, 0, 0, &cresp);
+    if ((cresp.status != AURA_SVC_OK_FALLBACK && cresp.status != AURA_SVC_OK_DET) ||
+        !cresp.has_intent || cresp.intent_kind != AK_OPEN_SCREEN ||
+        cresp.intent_target != ASC_SETTINGS || cresp.intent_risk != 0u)
+        quit(4);
+
+    struct aura_intent set_intent;
+    aura_parse("open settings", 13u, &caps, &set_intent);
+    if (!aura_validate(&set_intent, &caps)) quit(4);
+    struct bp_request set_breq = { .pid = BP_SHELL_PID, .gen = 1u, .nonce = nonce++, .intent = set_intent };
+    struct bp_result set_bres;
+    bp_decide(&env, &replay, &set_breq, &set_bres);
+    if (set_bres.decision != BP_ALLOW_NOW) quit(4);
+
+    size_t set_tts_n = 0;
+    if (tts_synthesize("Setup", 5u, tts_buf, 1024u, &set_tts_n) != TTS_OK || set_tts_n == 0)
+        quit(4);
+    i64 set_trc = sc(SYS_AUDIO, AUDIO_OP_PLAY_TTS, 0, (i64)"Setup", 5, 0);
+    if (set_trc != AE_EPERM && set_trc != 0) quit(4);
+    say("voice_e2e: SETTINGS -> Aura -> Broker -> TTS PASS");
 
     /* Verify locked-session denial, replay denial, and forged S3 rejection */
     if (sa_run_turn_ex(&vst, &vcfg, &tbl, ref_home, 320u, &env, &replay,
