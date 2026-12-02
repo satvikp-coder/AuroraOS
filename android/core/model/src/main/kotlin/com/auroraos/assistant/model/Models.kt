@@ -28,6 +28,14 @@ data class ToolCall(
 )
 
 @Serializable
+enum class ExecutionOutcome {
+    HANDED_OFF,
+    COMPLETED,
+    FAILED,
+    UNSUPPORTED
+}
+
+@Serializable
 data class ToolResult(
     val callId: String,
     val toolName: String,
@@ -35,6 +43,7 @@ data class ToolResult(
     val verified: Boolean,
     val message: String,
     val requiresUserInteraction: Boolean = false,
+    val outcome: ExecutionOutcome = if (success && verified) ExecutionOutcome.COMPLETED else ExecutionOutcome.FAILED,
     val data: Map<String, String> = emptyMap()
 )
 

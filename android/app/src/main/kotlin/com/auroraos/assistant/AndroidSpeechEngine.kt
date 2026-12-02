@@ -2,6 +2,7 @@ package com.auroraos.assistant
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -13,22 +14,30 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.Locale
 import kotlin.coroutines.resume
 
+/**
+ * Strict offline SpeechRecognizer wrapper:
+ * - On API 31+ (Android 12+), requires SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+ *   and uses SpeechRecognizer.createOnDeviceSpeechRecognizer(context).
+ * - On API < 31, reports unavailable rather than silently falling back to cloud recognition.
+ */
 class AndroidSpeechToTextEngine(private val context: Context) : SpeechToTextEngine {
     private var recognizer: SpeechRecognizer? = null
 
     override val isAvailable: Boolean
-        get() = SpeechRecognizer.isRecognitionAvailable(context)
+        get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
 
     override suspend fun recognizeOnce(): String? = suspendCancellableCoroutine { cont ->
-        if (!isAvailable) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+        ) {
             cont.resume(null)
             return@suspendCancellableCoroutine
         }
-        val sr = SpeechRecognizer.createSpeechRecognizer(context)
+        val sr = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
         recognizer = sr
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
         sr.setRecognitionListener(object : RecognitionListener {
@@ -73,11 +82,18 @@ class AndroidTextToSpeechEngine(context: Context) : TextToSpeechEngine {
     }
 
     override val isAvailable: Boolean
-        get() = ready
+        get() {
+            if (!ready) return false
+            val v = tts.voice
+            return v == null || !v.isNetworkConnectionRequired
+        }
 
     override suspend fun speak(text: String): Boolean {
-        if (!ready || text.isBlank()) return false
+        if (!isAvailable || text.isBlank()) return false
         tts.language = Locale.getDefault()
+        val localVoice = tts.voices?.firstOrNull { !it.isNetworkConnectionRequired && it.locale.language == Locale.getDefault().language }
+        if (localVoice != null) tts.voice = localVoice
+        if (tts.voice?.isNetworkConnectionRequired == true) return false
         return tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "aurora_tts") == TextToSpeech.SUCCESS
     }
 
