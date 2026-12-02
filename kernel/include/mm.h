@@ -43,9 +43,11 @@ const char *fdt_strerror(int err);
 
 /* Interrupt controller and architected timer, from a blob that fdt_parse() accepts. */
 struct fdt_platform {
-    int      gic_version;                    /* 0 none found, 2 = GICv2 (supported), 3 = GICv3 (recognised only) */
+    int      gic_version;                    /* 0 none found, 2 = GICv2 (supported), 3 = GICv3 (supported) */
     uint64_t gicd_base, gicd_size;           /* GICv2 distributor */
     uint64_t gicc_base, gicc_size;           /* GICv2 CPU interface */
+    uint64_t gicv3_gicd_base, gicv3_gicd_size; /* GICv3 distributor */
+    uint64_t gicr_base, gicr_size;           /* GICv3 redistributor */
     int      have_timer;
     uint32_t timer_intid_phys_ns;            /* GIC interrupt ID of the non-secure EL1 physical timer */
     uint32_t timer_intid_virt;               /* ... of the virtual timer */

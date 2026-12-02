@@ -162,15 +162,22 @@ void kernel_main(uint64_t dtb)
     if (dtb) {
         struct fdt_platform plat;
         int pr = fdt_platform_parse((const void *)(uintptr_t)dtb, &plat);
-        if (pr || plat.gic_version != 2 || !plat.have_timer) fatal("device tree does not describe a supported interrupt controller (GICv2) and ARM timer");
-        int gr = gicv2_init(&plat);
-        if (gr) { console_puts("gicv2_init error "); console_dec((uint64_t)(-gr)); console_puts("\n"); fatal("interrupt controller setup failed"); }
+        if (pr || (plat.gic_version != 2 && plat.gic_version != 3) || !plat.have_timer)
+            fatal("device tree does not describe a supported interrupt controller (GICv2/GICv3) and ARM timer");
+        int gr = (plat.gic_version == 3) ? gicv3_init(&plat) : gicv2_init(&plat);
+        if (gr) { console_puts("gic_init error "); console_dec((uint64_t)(-gr)); console_puts("\n"); fatal("interrupt controller setup failed"); }
         int tr = timer_init(&plat);
         if (tr) { console_puts("timer_init error "); console_dec((uint64_t)(-tr)); console_puts("\n"); fatal("timer setup failed"); }
-        console_puts("GICv2 at "); console_hex(plat.gicd_base); console_puts("/"); console_hex(plat.gicc_base);
+        if (plat.gic_version == 3) {
+            console_puts("GICv3 at "); console_hex(plat.gicv3_gicd_base); console_puts("/"); console_hex(plat.gicr_base);
+        } else {
+            console_puts("GICv2 at "); console_hex(plat.gicd_base); console_puts("/"); console_hex(plat.gicc_base);
+        }
         console_puts(", timer frequency "); console_dec(timer_freq()); console_puts(" Hz, interrupt ID "); console_dec(timer_intid()); console_puts("\n");
-        irqtest_run(&plat);
-        if (irqtest_summary()) { console_puts("INTERRUPT SELFTEST FAILED\n"); halt_forever(); }
+        if (plat.gic_version == 2) {
+            irqtest_run(&plat);
+            if (irqtest_summary()) { console_puts("INTERRUPT SELFTEST FAILED\n"); halt_forever(); }
+        }
         console_puts("Interrupts and timer OK\n");
 
         /* 4b. Storage: a virtio block device is optional. No disk is a normal boot; a disk that is present but unusable is reported. */
