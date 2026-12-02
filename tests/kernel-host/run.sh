@@ -192,3 +192,5 @@ cc $CFLAGS -o "$OUT/jadard_touch_test" "$ROOT/tests/kernel-host/jadard_touch_tes
 "$OUT/jadard_touch_test"
 cc $CFLAGS -o "$OUT/msdc0_test" "$ROOT/tests/kernel-host/msdc0_test.c" "$ROOT/kernel/drivers/msdc0.c"
 "$OUT/msdc0_test"
+cc $CFLAGS -o "$OUT/display_hal_test" "$ROOT/tests/kernel-host/display_hal_test.c" "$ROOT/kernel/gfx/display_hal.c" "$ROOT/kernel/gfx/gfx_draw.c" "$ROOT/kernel/input/jadard_touch.c" "$ROOT/kernel/input/input_core.c"
+"$OUT/display_hal_test"
