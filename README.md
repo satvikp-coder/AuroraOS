@@ -95,6 +95,10 @@ Always boot `build/kernel.bin` (the ELF gets no device tree). On Windows, run th
 
 The Samsung Galaxy F04 is an experimental research target only. No physical-device operations are performed from this repository: no flashing, rooting, bootloader or firmware changes. All low-level work runs on QEMU ARM64 `virt`.
 
+## Aurora Assistant for Android
+
+The standalone Android application lives in [`android/`](android/) on the Android feature branch. It provides deterministic offline task understanding, validated multi-step plans, PackageManager discovery, opt-in semantic accessibility observation, approved local memory, push-to-talk and supported assistant-role enrollment. It is not a neural-model or universal cross-app automation claim. See [`android/README.md`](android/README.md), [`android/docs/ARCHITECTURE.md`](android/docs/ARCHITECTURE.md), and [`android/docs/DEVICE_VALIDATION.md`](android/docs/DEVICE_VALIDATION.md).
+
 ## License
 
 Apache-2.0. See `LICENSE`.
