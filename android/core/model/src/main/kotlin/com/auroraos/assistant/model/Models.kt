@@ -45,7 +45,14 @@ data class ToolResult(
     val message: String,
     val requiresUserInteraction: Boolean = false,
     val outcome: ExecutionOutcome = if (success && verified) ExecutionOutcome.COMPLETED else ExecutionOutcome.FAILED,
+    val retryable: Boolean = false,
     val data: Map<String, String> = emptyMap()
+)
+
+@Serializable
+data class RetryPolicy(
+    val maxAttempts: Int = 1,
+    val backoffMs: Long = 0L,
 )
 
 @Serializable
@@ -56,8 +63,15 @@ data class PlannedStep(
     val riskLevel: RiskLevel,
     val requiresConfirmation: Boolean,
     val targetApp: String? = null,
+    val requiredCapability: String? = null,
+    val preconditions: Set<String> = emptySet(),
+    val verificationCondition: String = "Tool result reports a verified outcome",
+    val retryPolicy: RetryPolicy = RetryPolicy(),
+    val timeoutMs: Long? = null,
+    val dependsOn: Set<Int> = emptySet(),
     val status: StepStatus = StepStatus.PENDING,
-    val result: ToolResult? = null
+    val result: ToolResult? = null,
+    val failureReason: String? = null,
 )
 
 @Serializable
@@ -66,6 +80,7 @@ data class ActionPlan(
     val userCommand: String,
     val understoodIntent: String,
     val steps: List<PlannedStep>,
+    val expectedOutcome: String = "",
     val isCancelled: Boolean = false
 )
 
@@ -102,6 +117,7 @@ data class AssistantSettings(
     val voiceEnabled: Boolean = true,
     val accessibilityAutomationEnabled: Boolean = false,
     val offlineOnlyMode: Boolean = true,
+    val persistTaskHistory: Boolean = false,
     val modelPath: String? = null,
     val maxContextTokens: Int = 1024
 )

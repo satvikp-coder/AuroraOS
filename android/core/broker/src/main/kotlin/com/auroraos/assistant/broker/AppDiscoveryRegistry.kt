@@ -6,12 +6,10 @@ data class AppMatchResult(
     val app: AppCapability,
     val matchedAlias: String,
     val remainderCommand: String,
+    val startIndex: Int = 0,
 )
 
-/**
- * Maintains a structured registry of discoverable installed applications
- * and separates application names from arbitrary entities/queries in user commands.
- */
+/** Resolves only discovered apps and approved aliases in application-target positions. */
 class AppDiscoveryRegistry(
     initialApps: List<AppCapability> = emptyList(),
 ) {
@@ -25,17 +23,26 @@ class AppDiscoveryRegistry(
     @Synchronized
     fun replaceAll(apps: List<AppCapability>) {
         appsByPackage.clear()
-        for (app in apps) {
-            appsByPackage[app.packageName] = app
-        }
+        apps.filter { it.packageName.isNotBlank() && it.label.isNotBlank() }
+            .forEach { appsByPackage[it.packageName] = it }
     }
 
     @Synchronized
     fun registerAlias(alias: String, packageName: String) {
-        val norm = alias.trim().lowercase()
-        if (norm.isNotEmpty()) {
-            userAliases[norm] = packageName
+        val normalized = normalize(alias)
+        if (normalized.isNotEmpty() && appsByPackage.containsKey(packageName)) {
+            userAliases[normalized] = packageName
         }
+    }
+
+    @Synchronized
+    fun removeAlias(alias: String) {
+        userAliases.remove(normalize(alias))
+    }
+
+    @Synchronized
+    fun clearAliases() {
+        userAliases.clear()
     }
 
     @Synchronized
@@ -46,49 +53,76 @@ class AppDiscoveryRegistry(
 
     @Synchronized
     fun findByName(name: String): AppCapability? {
-        val norm = name.trim().lowercase()
-        if (norm.isEmpty()) return null
-        userAliases[norm]?.let { pkg -> appsByPackage[pkg]?.let { return it } }
-        return appsByPackage.values.firstOrNull { it.label.equals(norm, ignoreCase = true) }
-            ?: appsByPackage.values.firstOrNull { it.label.lowercase().contains(norm) }
+        val normalized = normalize(name)
+        if (normalized.isEmpty()) return null
+        userAliases[normalized]?.let { pkg -> appsByPackage[pkg]?.let { return it } }
+        appsByPackage.values.firstOrNull { normalize(it.label) == normalized }?.let { return it }
+        val partial = appsByPackage.values.filter { normalize(it.label).contains(normalized) }
+        return partial.singleOrNull()
+    }
+
+    @Synchronized
+    fun findAllByName(name: String): List<AppCapability> {
+        val normalized = normalize(name)
+        if (normalized.isEmpty()) return emptyList()
+        userAliases[normalized]?.let { pkg -> return listOfNotNull(appsByPackage[pkg]) }
+        val exact = appsByPackage.values.filter { normalize(it.label) == normalized }
+        if (exact.isNotEmpty()) return exact
+        return appsByPackage.values.filter { normalize(it.label).contains(normalized) }
     }
 
     /**
-     * Extracts the target application and the remaining action/entity clause from a command.
-     * Example: "Open Blinkit and order Maggi" -> app=Blinkit, remainder="order Maggi".
+     * Returns targets in utterance order. Labels following "for", "about", or a destination
+     * preposition are entities, not application targets: "Open Chrome and search for YouTube"
+     * therefore resolves Chrome, not YouTube.
      */
     @Synchronized
-    fun matchAppInCommand(command: String): AppMatchResult? {
+    fun matchAppsInCommand(command: String): List<AppMatchResult> {
         val trimmed = command.trim()
-        if (trimmed.isEmpty()) return null
+        if (trimmed.isEmpty()) return emptyList()
         val lower = trimmed.lowercase()
-
-        // Sort candidates by label length descending so longer specific names win.
         val candidates = buildList {
             for ((alias, pkg) in userAliases) {
                 appsByPackage[pkg]?.let { add(alias to it) }
             }
-            for (app in appsByPackage.values) {
-                add(app.label.lowercase() to app)
-            }
-        }.sortedByDescending { it.first.length }
+            for (app in appsByPackage.values) add(normalize(app.label) to app)
+        }.distinctBy { it.first to it.second.packageName }
 
-        for ((labelLower, app) in candidates) {
-            val regex = Regex("""\b${Regex.escape(labelLower)}\b""", RegexOption.IGNORE_CASE)
-            val match = regex.find(lower) ?: continue
-            val before = trimmed.substring(0, match.range.first)
-                .replace(Regex("""(?i)\b(open|launch|start|use|in|on|from)\s*$"""), "")
-                .trim()
-            val after = trimmed.substring(match.range.last + 1)
-                .replace(Regex("""(?i)^\s*(and|then|to)\b\s*"""), "")
-                .trim()
-            val remainder = listOf(before, after).filter { it.isNotEmpty() }.joinToString(" ").trim()
-            return AppMatchResult(
-                app = app,
-                matchedAlias = trimmed.substring(match.range),
-                remainderCommand = remainder,
-            )
+        val matches = mutableListOf<AppMatchResult>()
+        for ((label, app) in candidates) {
+            if (label.isBlank()) continue
+            val regex = Regex("""\b${Regex.escape(label)}\b""", RegexOption.IGNORE_CASE)
+            for (match in regex.findAll(lower)) {
+                val prefix = trimmed.substring(0, match.range.first).trim()
+                val targetVerb = targetVerb(prefix, match.range.first == 0) ?: continue
+                val after = trimmed.substring(match.range.last + 1)
+                    .replace(Regex("""(?i)^\s*(?:and|then)\b\s*"""), "")
+                    .trim()
+                val leadingAction = when (targetVerb) {
+                    "search", "play", "message" -> targetVerb
+                    else -> ""
+                }
+                val remainder = listOf(leadingAction, after).filter { it.isNotEmpty() }
+                    .joinToString(" ").trim()
+                matches += AppMatchResult(
+                    app = app,
+                    matchedAlias = trimmed.substring(match.range),
+                    remainderCommand = remainder,
+                    startIndex = match.range.first,
+                )
+            }
         }
-        return null
+        return matches.sortedWith(compareBy<AppMatchResult> { it.startIndex }.thenByDescending { it.matchedAlias.length })
     }
+
+    fun matchAppInCommand(command: String): AppMatchResult? = matchAppsInCommand(command).firstOrNull()
+
+    private fun targetVerb(prefix: String, atStart: Boolean): String? {
+        if (atStart) return "start"
+        if (Regex("""(?i)(?:^|\s)(?:for|about|regarding|to)\s*$""").containsMatchIn(prefix)) return null
+        return Regex("""(?i)(?:^|\s)(open|launch|start|use|using|search|play|message|from|in|on)\s*$""")
+            .find(prefix)?.groupValues?.get(1)?.lowercase()
+    }
+
+    private fun normalize(value: String): String = value.trim().lowercase().replace(Regex("""\s+"""), " ")
 }

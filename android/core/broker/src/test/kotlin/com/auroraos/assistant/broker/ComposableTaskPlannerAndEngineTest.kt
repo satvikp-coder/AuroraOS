@@ -11,6 +11,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.test.runTest
 
 class ComposableTaskPlannerAndEngineTest {
 
@@ -56,7 +57,7 @@ class ComposableTaskPlannerAndEngineTest {
     }
 
     @Test
-    fun `engine never marks shopping task completed merely because app launched`() {
+    fun `engine never marks shopping task completed merely because app launched`() = runTest {
         val planner = ComposableTaskPlanner(registry)
         val observer = object : ScreenObserver {
             override val isAccessibilityEnabled: Boolean = false
@@ -65,11 +66,21 @@ class ComposableTaskPlannerAndEngineTest {
             override fun inputText(hintOrLabel: String, text: String): Boolean = false
             override fun scrollForward(): Boolean = false
         }
-        val engine = TaskExecutionEngine(planner, observer) { true }
+        val handoffExecutor = object : ToolExecutor {
+            override suspend fun execute(call: com.auroraos.assistant.model.ToolCall) = com.auroraos.assistant.model.ToolResult(
+                callId = call.id,
+                toolName = call.toolName,
+                success = true,
+                verified = true,
+                message = "Application launch handed off",
+                outcome = com.auroraos.assistant.model.ExecutionOutcome.HANDED_OFF,
+            )
+        }
+        val engine = TaskExecutionEngine(planner, ActionBroker(handoffExecutor), observer)
 
         val result = engine.execute("Open Blinkit and order Maggi")
         assertEquals(TaskState.WAITING_FOR_USER, result.state)
-        assertTrue(result.stateHistory.contains(TaskState.OBSERVING))
+        assertFalse(result.stateHistory.contains(TaskState.OBSERVING))
         assertTrue(result.stateHistory.contains(TaskState.VERIFYING))
     }
 

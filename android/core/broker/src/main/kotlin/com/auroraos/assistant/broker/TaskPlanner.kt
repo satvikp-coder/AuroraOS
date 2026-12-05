@@ -34,6 +34,10 @@ object TaskPlanner {
 
         when {
             lower.contains("youtube") -> {
+                if (Regex("""(?i)^(?:please\s+)?(?:open|launch|start)\s+youtube$""").matches(trimmed)) {
+                    addStep("open_app", mapOf("app_name" to "YouTube"), "Open YouTube", "YouTube")
+                    return ActionPlan(UUID.randomUUID().toString(), trimmed, "Launch YouTube", steps, expectedOutcome = "YouTube is foregrounded or explicitly handed off")
+                }
                 if (lower.contains("chrome")) {
                     addStep("open_app", mapOf("app_name" to "Chrome"), "Open Chrome", "Chrome")
                 }
@@ -85,6 +89,10 @@ object TaskPlanner {
             }
 
             lower.contains("maps") || lower.startsWith("directions to ") || lower.startsWith("navigate to ") -> {
+                if (Regex("""(?i)^(?:please\s+)?(?:open|launch|start)\s+(?:google\s+)?maps$""").matches(trimmed)) {
+                    addStep("open_app", mapOf("app_name" to "Maps"), "Open Maps", "Maps")
+                    return ActionPlan(UUID.randomUUID().toString(), trimmed, "Launch Maps", steps, expectedOutcome = "Maps is foregrounded or explicitly handed off")
+                }
                 val q = trimmed
                     .replace(Regex("""(?i)^(open\s+(google\s+)?maps(\s+and\s+(search|find))?|directions\s+to|navigate\s+to)\s*"""), "")
                     .trim()

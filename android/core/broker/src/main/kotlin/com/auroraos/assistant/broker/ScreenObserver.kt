@@ -25,11 +25,12 @@ object ScreenTextSanitizer {
         Regex("""\b(?:\d[ -]*?){13,16}\b"""),
     )
 
-    fun sanitize(texts: List<String>, maxItems: Int = 40): List<String> =
+    fun sanitize(texts: List<String>, maxItems: Int = 40, maxItemLength: Int = 240): List<String> =
         texts.asSequence()
-            .map { it.trim() }
+            .map { it.trim().take(maxItemLength) }
             .filter { it.isNotEmpty() }
             .filterNot { line -> SENSITIVE_PATTERNS.any { it.containsMatchIn(line) } }
-            .take(maxItems)
+            .distinct()
+            .take(maxItems.coerceIn(1, 100))
             .toList()
 }

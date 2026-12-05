@@ -31,7 +31,10 @@ object ToolRegistry {
         ToolDefinition(
             name = "open_app",
             description = "Launch an installed application by name or package.",
-            args = listOf(ArgSpec("app_name", required = true, maxLength = 128)),
+            args = listOf(
+                ArgSpec("app_name", required = false, maxLength = 128),
+                ArgSpec("package_name", required = false, maxLength = 256)
+            ),
             riskLevel = RiskLevel.LOW,
             requiresConfirmation = false
         ),
@@ -134,12 +137,62 @@ object ToolRegistry {
             supported = false
         ),
         ToolDefinition(
+            name = "media_search",
+            description = "Open media search results in an installed media app; never claims playback.",
+            args = listOf(
+                ArgSpec("query", required = true, maxLength = 512),
+                ArgSpec("app_name", required = true, maxLength = 64)
+            ),
+            riskLevel = RiskLevel.LOW,
+            requiresConfirmation = false
+        ),
+        ToolDefinition(
+            name = "await_foreground",
+            description = "Wait briefly for the requested foreground package using Accessibility observation.",
+            args = listOf(ArgSpec("package_name", required = true, maxLength = 256)),
+            riskLevel = RiskLevel.LOW,
+            requiresConfirmation = false,
+            timeoutMs = 6_000L
+        ),
+        ToolDefinition(
+            name = "observe_screen",
+            description = "Read a fresh bounded semantic snapshot of the requested foreground app.",
+            args = listOf(ArgSpec("package_name", required = true, maxLength = 256)),
+            riskLevel = RiskLevel.LOW,
+            requiresConfirmation = false,
+            timeoutMs = 4_000L
+        ),
+        ToolDefinition(
+            name = "screen_click",
+            description = "Click an observed semantic control in a scoped foreground package; never uses coordinates.",
+            args = listOf(
+                ArgSpec("package_name", required = true, maxLength = 256),
+                ArgSpec("target", required = true, maxLength = 256)
+            ),
+            riskLevel = RiskLevel.MODERATE,
+            requiresConfirmation = false,
+            timeoutMs = 5_000L
+        ),
+        ToolDefinition(
+            name = "screen_input",
+            description = "Enter non-secret text into an observed editable control in a scoped foreground package.",
+            args = listOf(
+                ArgSpec("package_name", required = true, maxLength = 256),
+                ArgSpec("target", required = true, maxLength = 256),
+                ArgSpec("text", required = true, maxLength = 512)
+            ),
+            riskLevel = RiskLevel.MODERATE,
+            requiresConfirmation = false,
+            timeoutMs = 5_000L
+        ),
+        ToolDefinition(
             name = "accessibility_action",
-            description = "Perform a scoped UI automation action via the optional Accessibility Service.",
+            description = "Legacy confirmed scoped UI automation action via the optional Accessibility Service.",
             args = listOf(
                 ArgSpec("action_type", required = true, maxLength = 64),
                 ArgSpec("target", required = true, maxLength = 256),
-                ArgSpec("text", required = false, maxLength = 512)
+                ArgSpec("text", required = false, maxLength = 512),
+                ArgSpec("package_name", required = false, maxLength = 256)
             ),
             riskLevel = RiskLevel.HIGH,
             requiresConfirmation = true

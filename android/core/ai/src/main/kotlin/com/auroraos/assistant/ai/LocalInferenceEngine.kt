@@ -12,6 +12,7 @@ enum class ModelState {
     UNLOADED,
     LOADING,
     READY,
+    RUNTIME_UNAVAILABLE,
     SHED_LOW_MEMORY,
     ERROR
 }
@@ -33,6 +34,7 @@ interface LocalInferenceEngine {
     val state: ModelState
     val stats: InferenceStats
     val isOfflineOnly: Boolean get() = true
+    val isNeuralInference: Boolean get() = false
     suspend fun loadModel(config: ModelConfig, availableRamMb: Long): Boolean
     fun unloadModel()
     fun onMemoryPressure(availableRamMb: Long)
@@ -58,7 +60,7 @@ class Qwen3LocalBackend : LocalInferenceEngine {
     override suspend fun loadModel(config: ModelConfig, availableRamMb: Long): Boolean {
         state = ModelState.LOADING
         val file = File(config.modelPath)
-        if (!file.exists() || !file.isFile || file.length() < 1024L) {
+        if (!file.exists() || !file.isFile || file.length() < 1024L || !hasValidGgufHeader(file)) {
             state = ModelState.ERROR
             return false
         }
@@ -67,10 +69,23 @@ class Qwen3LocalBackend : LocalInferenceEngine {
             state = ModelState.SHED_LOW_MEMORY
             return false
         }
-        activeConfig = config
-        state = ModelState.READY
-        stats = InferenceStats(loadTimeMs = 1L, peakMemoryMb = estimatedMb)
-        return true
+        // Header validation and RAM estimation are preflight only. No neural Android runtime
+        // is bundled, so a GGUF file must never produce a fake READY state.
+        activeConfig = null
+        stats = InferenceStats()
+        state = ModelState.RUNTIME_UNAVAILABLE
+        return false
+    }
+
+    private fun hasValidGgufHeader(file: File): Boolean = try {
+        file.inputStream().buffered().use { input ->
+            val header = ByteArray(8)
+            if (input.read(header) != header.size) return@use false
+            header.copyOfRange(0, 4).decodeToString() == "GGUF" &&
+                (header[4].toInt() and 0xff) in 1..3 && header[5] == 0.toByte() && header[6] == 0.toByte() && header[7] == 0.toByte()
+        }
+    } catch (_: Exception) {
+        false
     }
 
     override fun unloadModel() {
