@@ -105,7 +105,7 @@ class TaskExecutionEngine(
         val firstFailure = finalPlan.steps.firstOrNull { it.status == StepStatus.FAILED }
         val cancelled = finalPlan.isCancelled || finalPlan.steps.any { it.status == StepStatus.CANCELLED }
         val requiresReview = finalPlan.steps.any { it.status == StepStatus.HANDED_OFF || it.result?.requiresUserInteraction == true }
-        val needsContinuation = intent.goal in setOf(UserGoal.SHOPPING, UserGoal.COMMUNICATE)
+        val needsContinuation = intent.requiresUserReview || intent.goal in setOf(UserGoal.SHOPPING, UserGoal.COMMUNICATE)
         val observed = if (needsContinuation && screenObserver?.isAccessibilityEnabled == true) {
             screenObserver.currentScreen()?.takeIf { it.packageName == intent.targetAppPackage }
         } else null

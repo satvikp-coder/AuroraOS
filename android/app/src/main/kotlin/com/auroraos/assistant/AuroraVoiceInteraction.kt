@@ -35,7 +35,6 @@ class AuroraVoiceInteractionSession(context: Context) : VoiceInteractionSession(
                     startAssistantActivity(
                         Intent(context, MainActivity::class.java)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            .putExtra(MainActivity.EXTRA_START_VOICE, true)
                     )
                     finish()
                 }

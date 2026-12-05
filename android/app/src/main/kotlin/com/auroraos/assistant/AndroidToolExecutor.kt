@@ -57,10 +57,17 @@ class AndroidToolExecutor(
     }
 
     private suspend fun openApp(call: ToolCall): ToolResult {
-        val target = call.arguments["package_name"]?.takeIf { it.isNotBlank() }
-            ?: call.arguments["app_name"]?.trim().orEmpty()
-        val app = appRegistry.findByPackage(target) ?: appRegistry.findByName(target)
-            ?: return fail(call, "Application '$target' is not installed or not visible to Aurora.")
+        val requestedPackage = call.arguments["package_name"]?.takeIf { it.isNotBlank() }
+        val requestedLabel = call.arguments["app_name"]?.trim().orEmpty()
+        val target = requestedPackage ?: requestedLabel
+        val app = if (requestedPackage != null) {
+            appRegistry.findByPackage(requestedPackage) ?: return fail(call, "Package '$requestedPackage' is not installed or not visible to Aurora; no label fallback was attempted.")
+        } else {
+            appRegistry.findByName(requestedLabel)
+        } ?: return fail(call, "Application '$target' is not installed or not visible to Aurora.")
+        if (requestedLabel.isNotEmpty() && appRegistry.findByName(requestedLabel)?.packageName != app.packageName) {
+            return fail(call, "Requested app label and package identify different applications; launch cancelled.")
+        }
         val launch = context.packageManager.getLaunchIntentForPackage(app.packageName)
             ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             ?: return fail(call, "Cannot create a launch intent for '${app.label}'.")
@@ -180,11 +187,27 @@ class AndroidToolExecutor(
         if (before.packageName != packageName) return fail(call, "Foreground package changed before click; action cancelled.")
         val dispatch = service.performScopedAction("click", target, null, packageName)
         if (!dispatch.accepted) return fail(call, dispatch.message)
-        val after = waitForChange(packageName, fingerprint(before), 2_000L)
-        return if (after != null) {
+        val expected = call.arguments["expected"] ?: "screen_change"
+        val after = if (expected == "search_field") {
+            waitForSearchField(packageName, 2_000L)
+        } else {
+            waitForChange(packageName, fingerprint(before), 2_000L)
+        }
+        return if (after != null && expected == "search_field") {
             AndroidAppDiscovery.markInteractionSuccess(appRegistry, packageName)
-            observedResult(call, after, "Click on '$target' was followed by a fresh observed screen change.")
-        } else fail(call, "Click was dispatched but no observable screen change followed. The action is not marked verified.", retryable = true)
+            observedResult(call, after, "An editable search field was observed after activating '$target'.")
+        } else {
+            ToolResult(
+                call.id,
+                call.toolName,
+                success = true,
+                verified = true,
+                message = if (after == null) "Click was dispatched but its planned postcondition is uncertain. Review the app; it will not be retried automatically."
+                else "Click was followed by a semantic screen change, but the external workflow result is not proven.",
+                requiresUserInteraction = true,
+                outcome = ExecutionOutcome.HANDED_OFF,
+            )
+        }
     }
 
     private suspend fun screenInput(call: ToolCall): ToolResult {
@@ -196,7 +219,7 @@ class AndroidToolExecutor(
         if (before.packageName != packageName) return fail(call, "Foreground package changed before text input; action cancelled.")
         val dispatch = service.performScopedAction("set_text", target, text, packageName)
         if (!dispatch.accepted) return fail(call, dispatch.message)
-        val after = waitForText(packageName, text, 2_000L)
+        val after = waitForText(packageName, text, dispatch.targetResourceId, target, 2_000L)
         return if (after != null) {
             AndroidAppDiscovery.markInteractionSuccess(appRegistry, packageName)
             observedResult(call, after, "The query was verified in an observed editable field; result relevance is not assumed.")
@@ -215,8 +238,16 @@ class AndroidToolExecutor(
         )
         if (!dispatch.accepted) return fail(call, dispatch.message)
         val changed = waitForChange(packageName, fingerprint(before), 2_000L)
-        return if (changed != null) observedResult(call, changed, "Accessibility action was followed by an observed screen change.")
-        else fail(call, "Action dispatch was accepted but its outcome could not be verified.", retryable = true)
+        return ToolResult(
+            call.id,
+            call.toolName,
+            success = true,
+            verified = true,
+            message = if (changed == null) "Action dispatch is uncertain and requires review; it will not be retried automatically."
+            else "Action was followed by a semantic screen change, but the external workflow result is not proven.",
+            requiresUserInteraction = true,
+            outcome = ExecutionOutcome.HANDED_OFF,
+        )
     }
 
     private suspend fun waitForForeground(packageName: String, timeoutMs: Long): ScreenContext? {
@@ -241,13 +272,41 @@ class AndroidToolExecutor(
         return null
     }
 
-    private suspend fun waitForText(packageName: String, text: String, timeoutMs: Long): ScreenContext? {
+    private suspend fun waitForSearchField(packageName: String, timeoutMs: Long): ScreenContext? {
         val service = AuroraAccessibilityService.instance ?: return null
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             delay(100L)
             val screen = service.currentScreen()
-            if (screen?.packageName == packageName && screen.controls.any { it.isEditable && it.text == text }) return screen
+            val searchField = screen?.controls?.any { control ->
+                control.isEditable && listOfNotNull(control.resourceId, control.contentDescription, control.hint, control.text)
+                    .any { value -> value.contains("search|find|query", true) }
+            } == true
+            if (screen?.packageName == packageName && searchField) return screen
+        }
+        return null
+    }
+
+    private suspend fun waitForText(
+        packageName: String,
+        text: String,
+        resourceId: String?,
+        target: String,
+        timeoutMs: Long,
+    ): ScreenContext? {
+        val service = AuroraAccessibilityService.instance ?: return null
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            delay(100L)
+            val screen = service.currentScreen()
+            val sameField = screen?.controls?.any { control ->
+                control.isEditable && control.text == text && if (!resourceId.isNullOrBlank()) {
+                    control.resourceId == resourceId
+                } else {
+                    listOfNotNull(control.resourceId, control.contentDescription, control.hint, control.text).any { it.contains(target, true) }
+                }
+            } == true
+            if (screen?.packageName == packageName && sameField) return screen
         }
         return null
     }
@@ -260,7 +319,6 @@ class AndroidToolExecutor(
         screen.selectedItems,
         screen.hasDialog,
         screen.controls,
-        screen.navigationState,
     ).joinToString("|")
 
     private fun observedResult(call: ToolCall, screen: ScreenContext, message: String): ToolResult = ToolResult(

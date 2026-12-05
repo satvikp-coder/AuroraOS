@@ -23,7 +23,6 @@ import com.auroraos.assistant.model.PlannedStep
 import com.auroraos.assistant.model.StepStatus
 import com.auroraos.assistant.model.TaskHistoryEntry
 import com.auroraos.assistant.model.TaskState
-import com.auroraos.assistant.model.UserGoal
 import com.auroraos.assistant.ui.AuroraAssistantApp
 import com.auroraos.assistant.voice.VoiceSessionController
 import com.auroraos.assistant.voice.VoiceState
@@ -39,6 +38,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var ttsEngine: AndroidTextToSpeechEngine
     private lateinit var voiceController: VoiceSessionController
     private var activeJob: Job? = null
+    private var activePlan: ActionPlan? = null
     private var voiceJob: Job? = null
 
     private val micPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -105,13 +105,11 @@ class MainActivity : ComponentActivity() {
                 onRequestDefaultAssistant = { roleLauncher.launch(AssistantRoleHelper.createSelectAssistantIntent(this)) },
             )
         }
-        if (intent.getBooleanExtra(EXTRA_START_VOICE, false)) window.decorView.post { handleVoiceToggle() }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.getBooleanExtra(EXTRA_START_VOICE, false)) handleVoiceToggle()
     }
 
     override fun onResume() {
@@ -133,6 +131,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (isChangingConfigurations && isExecuting) AuroraRuntime.reviewInterruptedPlan(activePlan)
         ttsEngine.shutdown()
         super.onDestroy()
     }
@@ -148,6 +147,7 @@ class MainActivity : ComponentActivity() {
         messages += ChatMessage(messageId, false, "Understanding your request…", System.currentTimeMillis())
         activeJob = lifecycleScope.launch {
             isExecuting = true
+            activePlan = null
             try {
                 val engine = AuroraRuntime.createExecutionEngine(applicationContext)
                 val result = engine.execute(
@@ -158,11 +158,14 @@ class MainActivity : ComponentActivity() {
                         pendingConfirmation = step
                         deferred.await()
                     },
-                    onUpdate = { plan -> updatePlanMessage(messageId, plan) },
+                    onUpdate = { plan ->
+                        activePlan = plan
+                        updatePlanMessage(messageId, plan)
+                    },
                 )
                 updatePlanMessage(messageId, result.plan, result.message)
                 recordHistory(command, result.plan, result.state, result.message)
-                if (result.state == TaskState.WAITING_FOR_USER && result.intent.goal in setOf(UserGoal.SHOPPING, UserGoal.COMMUNICATE)) {
+                if (result.state == TaskState.WAITING_FOR_USER && result.intent.requiresUserReview) {
                     AuroraRuntime.reviewInterruptedPlan(result.plan)
                 } else if (result.state in setOf(TaskState.COMPLETED, TaskState.FAILED, TaskState.CANCELLED)) {
                     AuroraRuntime.reviewInterruptedPlan(null)
@@ -171,7 +174,8 @@ class MainActivity : ComponentActivity() {
                 applyRememberedPreferences()
                 voiceController.speakResponse(result.message)
             } catch (cancelled: CancellationException) {
-                updatePlanMessage(messageId, null, "Task cancelled. No remaining steps were executed.")
+                AuroraRuntime.reviewInterruptedPlan(activePlan)
+                updatePlanMessage(messageId, null, "Task interrupted. Review it before continuing; no remaining steps were executed.")
             } catch (error: Exception) {
                 updatePlanMessage(messageId, null, "Aurora stopped safely: ${error.message ?: error.javaClass.simpleName}")
             } finally {
@@ -200,23 +204,33 @@ class MainActivity : ComponentActivity() {
             TaskState.WAITING_FOR_USER -> if (plan?.steps?.any { it.status == StepStatus.HANDED_OFF } == true) StepStatus.HANDED_OFF else StepStatus.AWAITING_CONFIRMATION
             else -> StepStatus.RUNNING
         }
-        history.add(0, TaskHistoryEntry(plan?.planId ?: UUID.randomUUID().toString(), command, plan?.understoodIntent ?: "Request", System.currentTimeMillis(), status, summary, plan?.steps.orEmpty()))
-        if (settings.persistTaskHistory) runtime.persistence.saveHistory(history)
+        val entry = TaskHistoryEntry(plan?.planId ?: UUID.randomUUID().toString(), command, plan?.understoodIntent ?: "Request", System.currentTimeMillis(), status, summary, plan?.steps.orEmpty())
+        if (settings.persistTaskHistory && !runtime.persistence.saveHistory(listOf(entry) + history)) {
+            appendSystemMessage("Task history could not be persisted; it was left in this in-memory session only.")
+        }
+        history.add(0, entry)
     }
 
     private fun updateSettings(updated: AssistantSettings) {
+        if (!runtime.persistence.saveSettings(updated)) {
+            appendSystemMessage("Settings could not be saved; the previous persisted settings remain active.")
+            return
+        }
         settings = updated
-        runtime.persistence.saveSettings(updated)
-        if (!updated.persistTaskHistory) {
+        val historySaved = if (!updated.persistTaskHistory) {
             runtime.persistence.saveHistory(emptyList())
         } else {
             runtime.persistence.saveHistory(history)
         }
+        if (!historySaved) appendSystemMessage("History preference was saved, but history storage could not be updated.")
     }
 
     private fun clearHistory() {
-        history.clear()
-        runtime.persistence.saveHistory(emptyList())
+        if (runtime.persistence.saveHistory(emptyList())) {
+            history.clear()
+        } else {
+            appendSystemMessage("Saved history could not be cleared; no deletion success is claimed.")
+        }
     }
 
     private fun refreshMemories() {
@@ -235,15 +249,21 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun deleteMemory(id: String) {
-        runtime.memoryStore.delete(id)
-        AuroraRuntime.refreshApplications(applicationContext)
-        refreshMemories()
+        if (runtime.memoryStore.delete(id)) {
+            AuroraRuntime.refreshApplications(applicationContext)
+            refreshMemories()
+        } else {
+            appendSystemMessage("Memory could not be deleted; it remains saved.")
+        }
     }
 
     private fun clearMemories() {
-        runtime.memoryStore.clearAll()
-        AuroraRuntime.refreshApplications(applicationContext)
-        refreshMemories()
+        if (runtime.memoryStore.clearAll()) {
+            AuroraRuntime.refreshApplications(applicationContext)
+            refreshMemories()
+        } else {
+            appendSystemMessage("Memories could not be cleared; no deletion success is claimed.")
+        }
     }
 
     private fun handleVoiceToggle() {
@@ -295,7 +315,4 @@ class MainActivity : ComponentActivity() {
         messages += ChatMessage(UUID.randomUUID().toString(), false, text, System.currentTimeMillis())
     }
 
-    companion object {
-        const val EXTRA_START_VOICE = "com.auroraos.assistant.extra.START_VOICE"
-    }
 }

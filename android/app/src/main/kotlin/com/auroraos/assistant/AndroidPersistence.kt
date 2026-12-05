@@ -4,10 +4,11 @@ import android.annotation.SuppressLint
 import android.content.Context
 import com.auroraos.assistant.broker.InMemoryMemoryStore
 import com.auroraos.assistant.broker.MemoryStore
-import com.auroraos.assistant.model.ActionPlan
 import com.auroraos.assistant.model.AssistantSettings
 import com.auroraos.assistant.model.MemoryEntry
+import com.auroraos.assistant.model.StepStatus
 import com.auroraos.assistant.model.TaskHistoryEntry
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -23,8 +24,11 @@ class AndroidMemoryStore(context: Context) : MemoryStore {
 
     @Synchronized
     override fun save(entry: MemoryEntry): Boolean {
+        val before = delegate.listAll()
         if (!delegate.save(entry)) return false
-        return persist()
+        if (persist()) return true
+        restore(before)
+        return false
     }
 
     @Synchronized
@@ -34,11 +38,26 @@ class AndroidMemoryStore(context: Context) : MemoryStore {
     override fun listAll(): List<MemoryEntry> = delegate.listAll()
 
     @Synchronized
-    override fun delete(id: String): Boolean = delegate.delete(id) && persist()
+    override fun delete(id: String): Boolean {
+        val before = delegate.listAll()
+        if (!delegate.delete(id)) return false
+        if (persist()) return true
+        restore(before)
+        return false
+    }
 
     @Synchronized
-    override fun clearAll() {
+    override fun clearAll(): Boolean {
+        val before = delegate.listAll()
         delegate.clearAll()
+        if (persist()) return true
+        restore(before)
+        return false
+    }
+
+    private fun restore(entries: List<MemoryEntry>) {
+        delegate.clearAll()
+        entries.forEach { delegate.save(it) }
         persist()
     }
 
@@ -59,7 +78,16 @@ class AndroidMemoryStore(context: Context) : MemoryStore {
     }
 }
 
-/** Settings/history contain no raw screen snapshots or temporary conversation context. */
+@Serializable
+private data class StoredTaskHistoryEntry(
+    val planId: String,
+    val understoodIntent: String,
+    val timestampMs: Long,
+    val finalStatus: StepStatus,
+    val toolNames: List<String>,
+)
+
+/** History persistence is redacted to status, timestamps and tool names only. */
 @SuppressLint("ApplySharedPref") // Small explicit writes are committed so durability failures are returned honestly.
 class AndroidLocalPersistence(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences("aurora_local_state", Context.MODE_PRIVATE)
@@ -68,12 +96,30 @@ class AndroidLocalPersistence(context: Context) {
     fun loadSettings(): AssistantSettings = decode(SETTINGS_KEY) ?: AssistantSettings()
     fun saveSettings(settings: AssistantSettings): Boolean = encode(SETTINGS_KEY, settings)
 
-    fun loadHistory(): List<TaskHistoryEntry> = decode(HISTORY_KEY) ?: emptyList()
-    fun saveHistory(history: List<TaskHistoryEntry>): Boolean = encode(HISTORY_KEY, history.take(50))
+    fun loadHistory(): List<TaskHistoryEntry> = decode<List<StoredTaskHistoryEntry>>(HISTORY_KEY).orEmpty().map { saved ->
+        TaskHistoryEntry(
+            planId = saved.planId,
+            userCommand = "Saved task (request and results redacted)",
+            understoodIntent = saved.understoodIntent,
+            timestampMs = saved.timestampMs,
+            finalStatus = saved.finalStatus,
+            summary = saved.finalStatus.name,
+            steps = emptyList(),
+        )
+    }
 
-    fun loadInterruptedPlan(): ActionPlan? = decode(INTERRUPTED_PLAN_KEY)
-    fun saveInterruptedPlan(plan: ActionPlan): Boolean = encode(INTERRUPTED_PLAN_KEY, plan)
-    fun clearInterruptedPlan(): Boolean = preferences.edit().remove(INTERRUPTED_PLAN_KEY).commit()
+    fun saveHistory(history: List<TaskHistoryEntry>): Boolean = encode(
+        HISTORY_KEY,
+        history.take(50).map { entry ->
+            StoredTaskHistoryEntry(
+                planId = entry.planId,
+                understoodIntent = entry.understoodIntent,
+                timestampMs = entry.timestampMs,
+                finalStatus = entry.finalStatus,
+                toolNames = entry.steps.map { it.call.toolName },
+            )
+        },
+    )
 
     private inline fun <reified T> decode(key: String): T? = try {
         preferences.getString(key, null)?.let { json.decodeFromString<T>(it) }
@@ -90,6 +136,5 @@ class AndroidLocalPersistence(context: Context) {
     private companion object {
         const val SETTINGS_KEY = "settings_v1"
         const val HISTORY_KEY = "history_v1"
-        const val INTERRUPTED_PLAN_KEY = "interrupted_plan_v1"
     }
 }

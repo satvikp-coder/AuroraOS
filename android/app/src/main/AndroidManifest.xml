@@ -36,6 +36,7 @@
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/aurora_data_extraction_rules"
+        android:fullBackupContent="false"
         android:icon="@drawable/ic_aurora"
         android:label="@string/app_name"
         android:supportsRtl="true"

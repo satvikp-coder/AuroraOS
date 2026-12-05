@@ -27,7 +27,7 @@ data class ValidationResult(
 
 object AccessibilitySafetyPolicy {
     private val alwaysBlocked = Regex(
-        """(?i)^(?:.*\b)?(?:pay|payment|place\s+order|buy\s+now|checkout|confirm\s+purchase|card\s+number|otp|password)(?:\b.*)?$"""
+        """(?i)^(?:.*\b)?(?:pay|payment|place\s+order|buy|buy\s+now|purchase\s+now|checkout|confirm\s+order|confirm\s+purchase|complete\s+purchase|card\s+number|otp|password)(?:\b.*)?$"""
     )
     private val confirmationRequired = Regex(
         """(?i)^(?:.*\b)?(?:send|delete|call|publish|post|share|purchase|order)(?:\b.*)?$"""
@@ -35,6 +35,13 @@ object AccessibilitySafetyPolicy {
 
     fun isAlwaysBlocked(target: String): Boolean = alwaysBlocked.matches(target.trim())
     fun requiresConfirmation(target: String): Boolean = confirmationRequired.matches(target.trim())
+
+    fun resolvedControlError(requestedTarget: String, actualSemantics: String): String? = when {
+        isAlwaysBlocked(actualSemantics) -> "The resolved control is a payment, purchase, credential or permission action and is blocked."
+        requiresConfirmation(actualSemantics) && !requiresConfirmation(requestedTarget) ->
+            "The requested label resolved to a consequential control that was not explicitly confirmed."
+        else -> null
+    }
 }
 
 class ActionBroker(
@@ -96,6 +103,9 @@ class ActionBroker(
         if (def.name == "screen_click" && AccessibilitySafetyPolicy.isAlwaysBlocked(call.arguments["target"].orEmpty())) {
             return ValidationResult(false, "Purchase, payment, credential and permission controls cannot be activated by this generic tool.")
         }
+        if (def.name == "screen_click" && call.arguments["expected"] !in setOf(null, "search_field", "screen_change")) {
+            return ValidationResult(false, "screen_click expected must be search_field or screen_change")
+        }
         if (def.name == "screen_input") {
             val text = call.arguments["text"].orEmpty()
             if (!SensitiveMemoryGuard.isAllowed(call.arguments["target"].orEmpty(), text)) {
@@ -135,7 +145,10 @@ class ActionBroker(
                 continue
             }
             val failedDependency = step.dependsOn.any { dependency ->
-                updatedSteps.getOrNull(dependency)?.status in setOf(StepStatus.FAILED, StepStatus.CANCELLED, StepStatus.SKIPPED)
+                val prior = updatedSteps.getOrNull(dependency)
+                val uncertainLaunchMayBeObserved = prior?.call?.toolName == "open_app" && step.call.toolName == "await_foreground"
+                prior?.status in setOf(StepStatus.FAILED, StepStatus.CANCELLED, StepStatus.SKIPPED) ||
+                    (prior?.status == StepStatus.HANDED_OFF && !uncertainLaunchMayBeObserved)
             } || (step.dependsOn.isEmpty() && updatedSteps.take(i).any { it.status == StepStatus.FAILED })
             if (failedDependency) {
                 updatedSteps[i] = step.copy(status = StepStatus.SKIPPED, failureReason = "A required earlier step failed")
@@ -182,7 +195,11 @@ class ActionBroker(
             publish()
 
             var result: ToolResult? = null
-            val attempts = step.retryPolicy.maxAttempts.coerceIn(1, 3)
+            val attempts = if (def.requiresConfirmation || step.requiresConfirmation || consequentialClick) {
+                1 // Never repeat a confirmed/non-idempotent dispatch automatically.
+            } else {
+                step.retryPolicy.maxAttempts.coerceIn(1, 3)
+            }
             for (attempt in 1..attempts) {
                 currentCoroutineContext().ensureActive()
                 result = try {

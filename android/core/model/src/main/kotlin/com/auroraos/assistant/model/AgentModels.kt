@@ -21,6 +21,7 @@ data class AppCapability(
 data class ScreenControl(
     val text: String? = null,
     val contentDescription: String? = null,
+    val hint: String? = null,
     val resourceId: String? = null,
     val className: String? = null,
     val isClickable: Boolean = false,
@@ -82,6 +83,7 @@ data class IntentRepresentation(
     val preconditions: Set<String> = emptySet(),
     val expectedOutcome: String = "",
     val requiresConfirmation: Boolean = false,
+    val requiresUserReview: Boolean = false,
     val confirmationReason: String? = null,
     val clarificationQuestion: String? = null,
 )

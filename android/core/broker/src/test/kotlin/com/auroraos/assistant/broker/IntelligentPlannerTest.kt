@@ -189,6 +189,28 @@ class IntelligentPlannerTest {
     }
 
     @Test
+    fun `sequential shopping retains mandatory review instead of completing`() = runTest {
+        val planner = ComposableTaskPlanner(registry)
+        val intent = planner.understand("Open Chrome and search for Maggi then open Blinkit and order Maggi")
+        assertTrue(intent.requiresUserReview)
+        val engine = TaskExecutionEngine(planner, ActionBroker(object : ToolExecutor {
+            override suspend fun execute(call: com.auroraos.assistant.model.ToolCall) = com.auroraos.assistant.model.ToolResult(
+                call.id, call.toolName, success = true, verified = true, message = "verified local step",
+            )
+        }))
+        val result = engine.execute(intent.rawCommand)
+        assertEquals(TaskState.WAITING_FOR_USER, result.state)
+        assertTrue(result.message.contains("No purchase or message"))
+    }
+
+    @Test
+    fun `communication without an app asks instead of creating an invalid launch`() {
+        val intent = ComposableTaskPlanner(registry).understand("Message Rahul that I am coming")
+        assertNotNull(intent.clarificationQuestion)
+        assertTrue(intent.clarificationQuestion!!.contains("messaging app"))
+    }
+
+    @Test
     fun `shopping completion cannot be inferred from a successful launch`() = runTest {
         val planner = ComposableTaskPlanner(registry)
         val engine = TaskExecutionEngine(planner, ActionBroker(object : ToolExecutor {

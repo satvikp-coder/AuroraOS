@@ -10,7 +10,7 @@ interface MemoryStore {
     fun get(category: MemoryCategory, key: String): MemoryEntry?
     fun listAll(): List<MemoryEntry>
     fun delete(id: String): Boolean
-    fun clearAll()
+    fun clearAll(): Boolean
 }
 
 object SensitiveMemoryGuard {
@@ -56,5 +56,8 @@ class InMemoryMemoryStore : MemoryStore {
     override fun delete(id: String): Boolean = entries.remove(id) != null
 
     @Synchronized
-    override fun clearAll() = entries.clear()
+    override fun clearAll(): Boolean {
+        entries.clear()
+        return true
+    }
 }

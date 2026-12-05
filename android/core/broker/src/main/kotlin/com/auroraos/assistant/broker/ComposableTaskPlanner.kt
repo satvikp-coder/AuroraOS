@@ -58,6 +58,7 @@ class ComposableTaskPlanner(
                 preconditions = first.preconditions + second.preconditions,
                 expectedOutcome = "${first.expectedOutcome} Then: ${second.expectedOutcome}",
                 requiresConfirmation = first.requiresConfirmation || second.requiresConfirmation,
+                requiresUserReview = first.requiresUserReview || second.requiresUserReview,
                 confirmationReason = listOfNotNull(first.confirmationReason, second.confirmationReason).joinToString(" ").ifEmpty { null },
             )
         }
@@ -114,6 +115,7 @@ class ComposableTaskPlanner(
                 preconditions = setOf("App is installed", "Search controls must be observed before use"),
                 expectedOutcome = "Real matching options are shown for user selection; no order is placed.",
                 requiresConfirmation = true,
+                requiresUserReview = true,
                 confirmationReason = "A purchase or payment always requires a separate explicit confirmation.",
             )
         }
@@ -145,18 +147,22 @@ class ComposableTaskPlanner(
             val message = match?.groupValues?.getOrNull(2)?.trim().orEmpty()
             if (recipient.isEmpty()) return clarification(trimmed, "Who should the message be addressed to?")
             if (message.isEmpty()) return clarification(trimmed, "What should the message to $recipient say?")
+            val messagingApp = resolvedApp ?: memoryStore.get(MemoryCategory.APP_ALIAS, "messaging")
+                ?.let { appRegistry.findByPackage(it.value) }
+                ?: return clarification(trimmed, "Which installed messaging app should I use?")
             return IntentRepresentation(
                 rawCommand = trimmed,
                 goal = UserGoal.COMMUNICATE,
-                targetApp = resolvedApp?.label,
-                targetAppPackage = resolvedApp?.packageName,
+                targetApp = messagingApp.label,
+                targetAppPackage = messagingApp.packageName,
                 targetEntity = recipient,
                 action = "prepare_message",
                 parameters = mapOf("recipient" to recipient, "message" to message),
                 constraints = setOf("Never send without explicit confirmation", "Do not read unrelated personal messages"),
                 requiredCapabilities = setOf("app_launch", "screen_observation", "message_confirmation"),
-                expectedOutcome = "The recipient is located and a draft is prepared; sending remains a separate confirmed action.",
+                expectedOutcome = "Only a recipient search is attempted. The message body stays in temporary context and is not entered or sent by this plan.",
                 requiresConfirmation = true,
+                requiresUserReview = true,
                 confirmationReason = "Sending a message is consequential and requires explicit confirmation.",
             )
         }
@@ -170,7 +176,7 @@ class ComposableTaskPlanner(
             return IntentRepresentation(
                 rawCommand = trimmed,
                 goal = UserGoal.SEARCH,
-                targetApp = target?.label ?: resolvedApp?.label ?: defaultBrowser,
+                targetApp = target?.label ?: resolvedApp?.label ?: "Default browser",
                 targetAppPackage = target?.packageName,
                 targetEntity = query,
                 action = if (isPlayback) "find_media" else "search_in_app",
@@ -280,7 +286,7 @@ class ComposableTaskPlanner(
                 observe("Inspect the current screen")
                 add(
                     "screen_click",
-                    mapOf("package_name" to packageName, "target" to "search"),
+                    mapOf("package_name" to packageName, "target" to "search", "expected" to "search_field"),
                     "Find and activate the observed search control",
                     retries = 2,
                     verification = "Search field is observed after activation",

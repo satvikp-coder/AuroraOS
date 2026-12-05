@@ -167,7 +167,8 @@ object ToolRegistry {
             description = "Click an observed semantic control in a scoped foreground package; never uses coordinates.",
             args = listOf(
                 ArgSpec("package_name", required = true, maxLength = 256),
-                ArgSpec("target", required = true, maxLength = 256)
+                ArgSpec("target", required = true, maxLength = 256),
+                ArgSpec("expected", required = false, maxLength = 32)
             ),
             riskLevel = RiskLevel.MODERATE,
             requiresConfirmation = false,

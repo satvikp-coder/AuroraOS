@@ -425,7 +425,7 @@ private fun SettingsPane(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Save task history on this device")
-                    Text("Off by default. Raw screen snapshots are never saved.", style = MaterialTheme.typography.labelSmall)
+                    Text("Off by default. Only redacted status, timestamps and tool names are saved—never requests, drafts, arguments or screen text.", style = MaterialTheme.typography.labelSmall)
                 }
                 Switch(checked = settings.persistTaskHistory, onCheckedChange = { onUpdateSettings(settings.copy(persistTaskHistory = it)) })
             }

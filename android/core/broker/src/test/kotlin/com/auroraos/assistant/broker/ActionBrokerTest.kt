@@ -19,7 +19,8 @@ class ActionBrokerTest {
                 toolName = call.toolName,
                 success = true,
                 verified = true,
-                message = "Executed ${call.toolName}"
+                message = "Executed ${call.toolName}",
+                outcome = com.auroraos.assistant.model.ExecutionOutcome.HANDED_OFF
             )
         }
     }
@@ -33,7 +34,7 @@ class ActionBrokerTest {
         assertEquals("youtube_open", plan.steps[1].call.toolName)
 
         val result = broker.executePlan(plan, confirmStep = { true })
-        assertTrue(result.steps.all { it.status == StepStatus.SUCCEEDED })
+        assertTrue(result.steps.all { it.status == StepStatus.HANDED_OFF })
         assertEquals(2, okExecutor.executed.size)
     }
 
@@ -50,7 +51,7 @@ class ActionBrokerTest {
         assertFalse(body.lowercase().contains("write an email"))
 
         val result = broker.executePlan(plan, confirmStep = { true })
-        assertEquals(StepStatus.SUCCEEDED, result.steps[0].status)
+        assertEquals(StepStatus.HANDED_OFF, result.steps[0].status)
     }
 
     @Test
@@ -113,7 +114,7 @@ class ActionBrokerTest {
         assertEquals("web_search", plan.steps[1].call.toolName)
         assertEquals("hello", plan.steps[1].call.arguments["query"])
         val res = broker.executePlan(plan, confirmStep = { true })
-        assertTrue(res.steps.all { it.status == StepStatus.SUCCEEDED })
+        assertTrue(res.steps.all { it.status == StepStatus.HANDED_OFF })
     }
 
     @Test

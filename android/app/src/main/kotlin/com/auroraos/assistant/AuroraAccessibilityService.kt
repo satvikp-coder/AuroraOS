@@ -15,6 +15,8 @@ import com.auroraos.assistant.model.ScreenControl
 data class AccessibilityDispatch(
     val accepted: Boolean,
     val message: String,
+    val targetResourceId: String? = null,
+    val targetSemantics: String? = null,
 )
 
 /** Opt-in, on-demand semantic observation. No background screen archive is maintained. */
@@ -73,6 +75,7 @@ class AuroraAccessibilityService : AccessibilityService(), ScreenObserver {
                 controls += ScreenControl(
                     text = text?.take(240),
                     contentDescription = description?.take(240),
+                    hint = hint?.take(240),
                     resourceId = resourceId?.take(256),
                     className = className?.take(128),
                     isClickable = node.isClickable,
@@ -154,19 +157,33 @@ class AuroraAccessibilityService : AccessibilityService(), ScreenObserver {
             return AccessibilityDispatch(false, "Payment, purchase and credential controls are blocked.")
         }
         val node = findNodeByTextOrDesc(root, target, editableOnly = actionType.equals("set_text", true))
-            ?: return AccessibilityDispatch(false, "No current visible semantic control matched '$target'. Reinspect the screen.")
+            ?: return AccessibilityDispatch(false, "No single unambiguous visible semantic control matched '$target'. Reinspect the screen.")
+        val actionableNode = if (actionType.equals("click", true)) {
+            actionableAncestor(node) ?: return AccessibilityDispatch(false, "The matched control is not currently clickable.")
+        } else node
+        val actualSemantics = semantics(actionableNode) + " " + semantics(node)
+        AccessibilitySafetyPolicy.resolvedControlError(target, actualSemantics)?.let {
+            return AccessibilityDispatch(false, it)
+        }
         return when (actionType.lowercase()) {
-            "click" -> {
-                val clickable = actionableAncestor(node) ?: return AccessibilityDispatch(false, "The matched control is not currently clickable.")
-                AccessibilityDispatch(clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK), "Click dispatch requested; a fresh screen check is still required.")
-            }
+            "click" -> AccessibilityDispatch(
+                actionableNode.performAction(AccessibilityNodeInfo.ACTION_CLICK),
+                "Click dispatch requested; its semantic postcondition must be reinspected.",
+                actionableNode.viewIdResourceName,
+                actualSemantics,
+            )
             "set_text" -> {
                 if (node.isPassword || !node.isEditable || !node.isEnabled) return AccessibilityDispatch(false, "Password, read-only and disabled fields are never edited.")
-                if (!SensitiveMemoryGuard.isAllowed(target, text.orEmpty())) return AccessibilityDispatch(false, "Sensitive input is blocked.")
+                if (!SensitiveMemoryGuard.isAllowed("$target $actualSemantics", text.orEmpty())) return AccessibilityDispatch(false, "Sensitive input is blocked by the resolved field semantics.")
                 val args = Bundle().apply {
                     putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text.orEmpty())
                 }
-                AccessibilityDispatch(node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args), "Text dispatch requested; field contents must be reinspected.")
+                AccessibilityDispatch(
+                    node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args),
+                    "Text dispatch requested; the same field must be reinspected.",
+                    node.viewIdResourceName,
+                    actualSemantics,
+                )
             }
             else -> AccessibilityDispatch(false, "Unsupported accessibility action.")
         }
@@ -190,15 +207,27 @@ class AuroraAccessibilityService : AccessibilityService(), ScreenObserver {
             node.contentDescription?.toString(),
             node.hintText?.toString(),
         )
-        nodes.firstOrNull { node -> candidates(node).any { it.equals(target, true) } }?.let { return it }
-        nodes.firstOrNull { node -> candidates(node).any { it.contains(target, true) } }?.let { return it }
+        val exact = nodes.filter { node -> candidates(node).any { it.equals(target, true) } }
+        if (exact.size == 1) return exact.single()
+        if (exact.size > 1) return null
+        val partial = nodes.filter { node -> candidates(node).any { it.contains(target, true) } }
+        if (partial.size == 1) return partial.single()
+        if (partial.size > 1) return null
         if (target.equals("search", true)) {
-            return nodes.firstOrNull { node ->
+            val search = nodes.filter { node ->
                 candidates(node).any { value -> SEARCH_SYNONYMS.any { synonym -> value.contains(synonym, true) } }
             }
+            return search.singleOrNull()
         }
         return null
     }
+
+    private fun semantics(node: AccessibilityNodeInfo): String = listOfNotNull(
+        node.viewIdResourceName,
+        node.text?.toString(),
+        node.contentDescription?.toString(),
+        node.hintText?.toString(),
+    ).joinToString(" ")
 
     private fun actionableAncestor(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         var current: AccessibilityNodeInfo? = node

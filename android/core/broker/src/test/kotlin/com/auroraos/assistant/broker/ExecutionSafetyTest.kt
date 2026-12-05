@@ -152,6 +152,48 @@ class ExecutionSafetyTest {
     }
 
     @Test
+    fun `resolved control policy catches disguised consequential controls and buy variants`() {
+        assertTrue(AccessibilitySafetyPolicy.isAlwaysBlocked("Buy"))
+        assertTrue(AccessibilitySafetyPolicy.isAlwaysBlocked("Confirm order"))
+        assertTrue(AccessibilitySafetyPolicy.resolvedControlError("e", "com.example:id/delete Delete")!!.contains("not explicitly confirmed"))
+        assertTrue(AccessibilitySafetyPolicy.resolvedControlError("search", "Pay now")!!.contains("blocked"))
+        assertEquals(null, AccessibilitySafetyPolicy.resolvedControlError("Search", "com.example:id/search Search"))
+    }
+
+    @Test
+    fun `confirmed consequential dispatch is never retried automatically`() = runTest {
+        var attempts = 0
+        val broker = ActionBroker(object : ToolExecutor {
+            override suspend fun execute(call: ToolCall): ToolResult {
+                attempts++
+                return ToolResult(call.id, call.toolName, false, false, "uncertain", retryable = true)
+            }
+        }, accessibilityEnabled = { true })
+        val click = step(0, "screen_click", mapOf("package_name" to "com.whatsapp", "target" to "Send"), attempts = 3)
+        val result = broker.executePlan(plan(click), confirmStep = { true })
+        assertEquals(1, attempts)
+        assertEquals(StepStatus.FAILED, result.steps.single().status)
+    }
+
+    @Test
+    fun `uncertain handoff blocks dependents except launch observation`() = runTest {
+        val broker = ActionBroker(object : ToolExecutor {
+            override suspend fun execute(call: ToolCall) = ToolResult(
+                call.id, call.toolName, true, true, "handoff", outcome = ExecutionOutcome.HANDED_OFF,
+            )
+        }, accessibilityEnabled = { true })
+        val result = broker.executePlan(
+            plan(
+                step(0, "screen_click", mapOf("package_name" to "com.example", "target" to "Search")),
+                step(1, "screen_input", mapOf("package_name" to "com.example", "target" to "Search", "text" to "cats"), dependsOn = setOf(0)),
+            ),
+            confirmStep = { true },
+        )
+        assertEquals(StepStatus.HANDED_OFF, result.steps[0].status)
+        assertEquals(StepStatus.SKIPPED, result.steps[1].status)
+    }
+
+    @Test
     fun `cancelled plan never dispatches tools`() = runTest {
         var executions = 0
         val broker = ActionBroker(object : ToolExecutor {

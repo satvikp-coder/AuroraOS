@@ -67,7 +67,7 @@ object AuroraRuntime {
             planner = current.planner,
             broker = broker,
             screenObserver = AuroraAccessibilityService.instance,
-            loadInterruptedPlan = { interruptedPlan ?: current.persistence.loadInterruptedPlan() },
+            loadInterruptedPlan = { interruptedPlan },
         )
     }
 }

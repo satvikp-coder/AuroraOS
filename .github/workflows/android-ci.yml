@@ -59,7 +59,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: cd android && ./gradlew :app:connectedDebugAndroidTest --no-daemon --max-workers=2
+          script: cd android && bash ./gradlew :app:connectedDebugAndroidTest --no-daemon --max-workers=2
       - name: Upload instrumentation reports
         if: always()
         uses: actions/upload-artifact@v4
