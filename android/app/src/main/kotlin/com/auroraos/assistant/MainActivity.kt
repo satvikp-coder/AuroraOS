@@ -41,9 +41,10 @@ class MainActivity : ComponentActivity() {
     private var activePlan: ActionPlan? = null
     private var voiceJob: Job? = null
 
-    private val micPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startVoiceCapture() else appendSystemMessage("Microphone permission denied. Text input remains available.")
-    }
+    private val micPermLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) startVoiceCapture() else appendSystemMessage("Microphone permission denied. Text input remains available.")
+        }
     private val roleLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { refreshRoleStatus() }
 
     private val messages = mutableStateListOf<ChatMessage>()
@@ -67,13 +68,14 @@ class MainActivity : ComponentActivity() {
         applyRememberedPreferences()
         sttEngine = AndroidSpeechToTextEngine(applicationContext)
         ttsEngine = AndroidTextToSpeechEngine(applicationContext)
-        voiceController = VoiceSessionController(
-            stt = sttEngine,
-            tts = ttsEngine,
-            hasMicPermission = {
-                ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-            },
-        )
+        voiceController =
+            VoiceSessionController(
+                stt = sttEngine,
+                tts = ttsEngine,
+                hasMicPermission = {
+                    ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                },
+            )
         refreshRoleStatus()
 
         setContent {
@@ -145,66 +147,96 @@ class MainActivity : ComponentActivity() {
         messages += ChatMessage(UUID.randomUUID().toString(), true, command, System.currentTimeMillis())
         val messageId = UUID.randomUUID().toString()
         messages += ChatMessage(messageId, false, "Understanding your request…", System.currentTimeMillis())
-        activeJob = lifecycleScope.launch {
-            isExecuting = true
-            activePlan = null
-            try {
-                val engine = AuroraRuntime.createExecutionEngine(applicationContext)
-                val result = engine.execute(
-                    command = command,
-                    confirmStep = { step ->
-                        val deferred = CompletableDeferred<Boolean>()
-                        confirmDeferred = deferred
-                        pendingConfirmation = step
-                        deferred.await()
-                    },
-                    onUpdate = { plan ->
-                        activePlan = plan
-                        updatePlanMessage(messageId, plan)
-                    },
-                )
-                updatePlanMessage(messageId, result.plan, result.message)
-                recordHistory(command, result.plan, result.state, result.message)
-                if (result.state == TaskState.WAITING_FOR_USER && result.intent.requiresUserReview) {
-                    AuroraRuntime.reviewInterruptedPlan(result.plan)
-                } else if (result.state in setOf(TaskState.COMPLETED, TaskState.FAILED, TaskState.CANCELLED)) {
-                    AuroraRuntime.reviewInterruptedPlan(null)
+        activeJob =
+            lifecycleScope.launch {
+                isExecuting = true
+                activePlan = null
+                try {
+                    val engine = AuroraRuntime.createExecutionEngine(applicationContext)
+                    val result =
+                        engine.execute(
+                            command = command,
+                            confirmStep = { step ->
+                                val deferred = CompletableDeferred<Boolean>()
+                                confirmDeferred = deferred
+                                pendingConfirmation = step
+                                deferred.await()
+                            },
+                            onUpdate = { plan ->
+                                activePlan = plan
+                                updatePlanMessage(messageId, plan)
+                            },
+                        )
+                    updatePlanMessage(messageId, result.plan, result.message)
+                    recordHistory(command, result.plan, result.state, result.message)
+                    if (result.state == TaskState.WAITING_FOR_USER && result.intent.requiresUserReview) {
+                        AuroraRuntime.reviewInterruptedPlan(result.plan)
+                    } else if (result.state in setOf(TaskState.COMPLETED, TaskState.FAILED, TaskState.CANCELLED)) {
+                        AuroraRuntime.reviewInterruptedPlan(null)
+                    }
+                    refreshMemories()
+                    applyRememberedPreferences()
+                    voiceController.speakResponse(result.message)
+                } catch (cancelled: CancellationException) {
+                    AuroraRuntime.reviewInterruptedPlan(activePlan)
+                    updatePlanMessage(messageId, null, "Task interrupted. Review it before continuing; no remaining steps were executed.")
+                } catch (error: Exception) {
+                    updatePlanMessage(messageId, null, "Aurora stopped safely: ${error.message ?: error.javaClass.simpleName}")
+                } finally {
+                    confirmDeferred?.cancel()
+                    confirmDeferred = null
+                    pendingConfirmation = null
+                    isExecuting = false
+                    activeJob = null
                 }
-                refreshMemories()
-                applyRememberedPreferences()
-                voiceController.speakResponse(result.message)
-            } catch (cancelled: CancellationException) {
-                AuroraRuntime.reviewInterruptedPlan(activePlan)
-                updatePlanMessage(messageId, null, "Task interrupted. Review it before continuing; no remaining steps were executed.")
-            } catch (error: Exception) {
-                updatePlanMessage(messageId, null, "Aurora stopped safely: ${error.message ?: error.javaClass.simpleName}")
-            } finally {
-                confirmDeferred?.cancel()
-                confirmDeferred = null
-                pendingConfirmation = null
-                isExecuting = false
-                activeJob = null
             }
-        }
     }
 
-    private fun updatePlanMessage(id: String, plan: ActionPlan?, text: String? = null) {
+    private fun updatePlanMessage(
+        id: String,
+        plan: ActionPlan?,
+        text: String? = null,
+    ) {
         val index = messages.indexOfFirst { it.id == id }
         if (index < 0) return
-        messages[index] = messages[index].let { current ->
-            current.copy(text = text ?: current.text, plan = plan ?: current.plan)
-        }
+        messages[index] =
+            messages[index].let { current ->
+                current.copy(text = text ?: current.text, plan = plan ?: current.plan)
+            }
     }
 
-    private fun recordHistory(command: String, plan: ActionPlan?, state: TaskState, summary: String) {
-        val status = when (state) {
-            TaskState.COMPLETED -> StepStatus.SUCCEEDED
-            TaskState.CANCELLED -> StepStatus.CANCELLED
-            TaskState.FAILED -> StepStatus.FAILED
-            TaskState.WAITING_FOR_USER -> if (plan?.steps?.any { it.status == StepStatus.HANDED_OFF } == true) StepStatus.HANDED_OFF else StepStatus.AWAITING_CONFIRMATION
-            else -> StepStatus.RUNNING
-        }
-        val entry = TaskHistoryEntry(plan?.planId ?: UUID.randomUUID().toString(), command, plan?.understoodIntent ?: "Request", System.currentTimeMillis(), status, summary, plan?.steps.orEmpty())
+    private fun recordHistory(
+        command: String,
+        plan: ActionPlan?,
+        state: TaskState,
+        summary: String,
+    ) {
+        val status =
+            when (state) {
+                TaskState.COMPLETED -> StepStatus.SUCCEEDED
+                TaskState.CANCELLED -> StepStatus.CANCELLED
+                TaskState.FAILED -> StepStatus.FAILED
+                TaskState.WAITING_FOR_USER ->
+                    if (plan?.steps?.any {
+                            it.status == StepStatus.HANDED_OFF
+                        } == true
+                    ) {
+                        StepStatus.HANDED_OFF
+                    } else {
+                        StepStatus.AWAITING_CONFIRMATION
+                    }
+                else -> StepStatus.RUNNING
+            }
+        val entry =
+            TaskHistoryEntry(
+                plan?.planId ?: UUID.randomUUID().toString(),
+                command,
+                plan?.understoodIntent ?: "Request",
+                System.currentTimeMillis(),
+                status,
+                summary,
+                plan?.steps.orEmpty(),
+            )
         if (settings.persistTaskHistory && !runtime.persistence.saveHistory(listOf(entry) + history)) {
             appendSystemMessage("Task history could not be persisted; it was left in this in-memory session only.")
         }
@@ -217,11 +249,12 @@ class MainActivity : ComponentActivity() {
             return
         }
         settings = updated
-        val historySaved = if (!updated.persistTaskHistory) {
-            runtime.persistence.saveHistory(emptyList())
-        } else {
-            runtime.persistence.saveHistory(history)
-        }
+        val historySaved =
+            if (!updated.persistTaskHistory) {
+                runtime.persistence.saveHistory(emptyList())
+            } else {
+                runtime.persistence.saveHistory(history)
+            }
         if (!historySaved) appendSystemMessage("History preference was saved, but history storage could not be updated.")
     }
 
@@ -240,11 +273,12 @@ class MainActivity : ComponentActivity() {
 
     private fun applyRememberedPreferences() {
         val theme = runtime.memoryStore.get(MemoryCategory.PREFERENCE, "theme")?.value?.lowercase()
-        val dark = when {
-            theme?.contains("dark") == true -> true
-            theme?.contains("light") == true -> false
-            else -> return
-        }
+        val dark =
+            when {
+                theme?.contains("dark") == true -> true
+                theme?.contains("light") == true -> false
+                else -> return
+            }
         if (settings.darkTheme != dark) updateSettings(settings.copy(darkTheme = dark))
     }
 
@@ -286,19 +320,20 @@ class MainActivity : ComponentActivity() {
 
     private fun startVoiceCapture() {
         voiceJob?.cancel()
-        voiceJob = lifecycleScope.launch {
-            micListening = true
-            try {
-                val transcript = voiceController.startPushToTalk()
-                if (!transcript.isNullOrBlank()) {
-                    runCommand(transcript)
-                } else if (voiceController.state != VoiceState.IDLE || voiceController.lastError != null) {
-                    appendSystemMessage(voiceController.lastError ?: "Voice input unavailable. Use text input.")
+        voiceJob =
+            lifecycleScope.launch {
+                micListening = true
+                try {
+                    val transcript = voiceController.startPushToTalk()
+                    if (!transcript.isNullOrBlank()) {
+                        runCommand(transcript)
+                    } else if (voiceController.state != VoiceState.IDLE || voiceController.lastError != null) {
+                        appendSystemMessage(voiceController.lastError ?: "Voice input unavailable. Use text input.")
+                    }
+                } finally {
+                    micListening = false
                 }
-            } finally {
-                micListening = false
             }
-        }
     }
 
     private fun cancelActive() {
@@ -314,5 +349,4 @@ class MainActivity : ComponentActivity() {
     private fun appendSystemMessage(text: String) {
         messages += ChatMessage(UUID.randomUUID().toString(), false, text, System.currentTimeMillis())
     }
-
 }

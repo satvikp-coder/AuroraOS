@@ -83,15 +83,17 @@ class ComposableTaskPlanner(
         val remembered = memoryStore.listAll().associate { "${it.category.name}:${it.key}" to it.value }
 
         if (resolvedApp == null && Regex("""(?i)^(?:please\s+)?(?:open|launch|start)\s+""").containsMatchIn(trimmed)) {
-            val missing = trimmed.replace(Regex("""(?i)^(?:please\s+)?(?:open|launch|start)\s+"""), "")
-                .split(Regex("""(?i)\s+(?:and|then)\s+""")).first().trim()
+            val missing =
+                trimmed.replace(Regex("""(?i)^(?:please\s+)?(?:open|launch|start)\s+"""), "")
+                    .split(Regex("""(?i)\s+(?:and|then)\s+""")).first().trim()
             return clarification(trimmed, "I couldn't find an installed app named '$missing'. Which installed app should I use?")
         }
 
         if (containsAction(remLower, "order", "buy", "purchase", "add to cart")) {
             val entity = cleanEntity(remainder, Regex("""(?i)\b(?:order|buy|purchase|add\s+to\s+cart|some)\b"""))
-            val preferredApp = resolvedApp ?: memoryStore.get(MemoryCategory.APP_ALIAS, "grocery shopping")
-                ?.let { appRegistry.findByPackage(it.value) ?: appRegistry.findByName(it.value) }
+            val preferredApp =
+                resolvedApp ?: memoryStore.get(MemoryCategory.APP_ALIAS, "grocery shopping")
+                    ?.let { appRegistry.findByPackage(it.value) ?: appRegistry.findByName(it.value) }
             if (preferredApp == null) {
                 return clarification(trimmed, "Which installed shopping app should I use?")
             }
@@ -121,10 +123,11 @@ class ComposableTaskPlanner(
         }
 
         if (remLower.contains("navigate") || remLower.contains("directions") || remLower.contains("nearest ")) {
-            val destination = cleanEntity(
-                remainder,
-                Regex("""(?i)\b(?:navigate\s+to|directions\s+to|show\s+directions\s+to|find\s+the|find|the)\b"""),
-            )
+            val destination =
+                cleanEntity(
+                    remainder,
+                    Regex("""(?i)\b(?:navigate\s+to|directions\s+to|show\s+directions\s+to|find\s+the|find|the)\b"""),
+                )
             if (destination.isEmpty()) return clarification(trimmed, "Where would you like directions to?")
             val maps = resolvedApp ?: appRegistry.findByName("Google Maps") ?: appRegistry.findByName("Maps")
             return IntentRepresentation(
@@ -147,9 +150,10 @@ class ComposableTaskPlanner(
             val message = match?.groupValues?.getOrNull(2)?.trim().orEmpty()
             if (recipient.isEmpty()) return clarification(trimmed, "Who should the message be addressed to?")
             if (message.isEmpty()) return clarification(trimmed, "What should the message to $recipient say?")
-            val messagingApp = resolvedApp ?: memoryStore.get(MemoryCategory.APP_ALIAS, "messaging")
-                ?.let { appRegistry.findByPackage(it.value) }
-                ?: return clarification(trimmed, "Which installed messaging app should I use?")
+            val messagingApp =
+                resolvedApp ?: memoryStore.get(MemoryCategory.APP_ALIAS, "messaging")
+                    ?.let { appRegistry.findByPackage(it.value) }
+                    ?: return clarification(trimmed, "Which installed messaging app should I use?")
             return IntentRepresentation(
                 rawCommand = trimmed,
                 goal = UserGoal.COMMUNICATE,
@@ -184,11 +188,12 @@ class ComposableTaskPlanner(
                 rememberedPreferences = remembered,
                 requiredCapabilities = setOf("search_handoff_or_observed_ui"),
                 preconditions = setOf("A supported intent or an observed search control is required"),
-                expectedOutcome = if (isPlayback) {
-                    "Relevant media results are opened; actual playback is claimed only if observed."
-                } else {
-                    "A real search is handed off or entered into an observed search field."
-                },
+                expectedOutcome =
+                    if (isPlayback) {
+                        "Relevant media results are opened; actual playback is claimed only if observed."
+                    } else {
+                        "A real search is handed off or entered into an observed search field."
+                    },
             )
         }
 
@@ -209,12 +214,13 @@ class ComposableTaskPlanner(
         val firstStep = legacyPlan.steps.firstOrNull()
         return IntentRepresentation(
             rawCommand = trimmed,
-            goal = when (firstStep?.call?.toolName) {
-                "draft_email" -> UserGoal.DRAFT_CONTENT
-                "create_timer", "create_reminder" -> UserGoal.SCHEDULE
-                "open_settings" -> UserGoal.DEVICE_SETTINGS
-                else -> UserGoal.MULTI_STEP_WORKFLOW
-            },
+            goal =
+                when (firstStep?.call?.toolName) {
+                    "draft_email" -> UserGoal.DRAFT_CONTENT
+                    "create_timer", "create_reminder" -> UserGoal.SCHEDULE
+                    "open_settings" -> UserGoal.DEVICE_SETTINGS
+                    else -> UserGoal.MULTI_STEP_WORKFLOW
+                },
             targetApp = firstStep?.targetApp ?: resolvedApp?.label,
             targetAppPackage = resolvedApp?.packageName,
             targetEntity = firstStep?.call?.arguments?.get("query"),
@@ -222,9 +228,12 @@ class ComposableTaskPlanner(
             parameters = firstStep?.call?.arguments ?: emptyMap(),
             expectedOutcome = legacyPlan.expectedOutcome.ifEmpty { legacyPlan.understoodIntent },
             requiresConfirmation = firstStep?.requiresConfirmation ?: false,
-            clarificationQuestion = if (firstStep?.call?.toolName == "find_apps") {
-                "I don't understand that request yet. What app or action would you like me to use?"
-            } else null,
+            clarificationQuestion =
+                if (firstStep?.call?.toolName == "find_apps") {
+                    "I don't understand that request yet. What app or action would you like me to use?"
+                } else {
+                    null
+                },
         )
     }
 
@@ -243,29 +252,36 @@ class ComposableTaskPlanner(
         ) {
             val def = ToolRegistry.get(tool)
             val previous = index - 1
-            steps += PlannedStep(
-                stepIndex = index,
-                call = ToolCall(id = "${tool}_${UUID.randomUUID()}", toolName = tool, arguments = args),
-                description = description,
-                riskLevel = def?.riskLevel ?: RiskLevel.HIGH,
-                requiresConfirmation = confirm || def?.requiresConfirmation == true,
-                targetApp = intent.targetApp,
-                requiredCapability = intent.requiredCapabilities.firstOrNull(),
-                preconditions = intent.preconditions,
-                verificationCondition = verification,
-                retryPolicy = RetryPolicy(maxAttempts = retries.coerceIn(1, 3), backoffMs = 250L),
-                timeoutMs = def?.timeoutMs,
-                dependsOn = if (previous >= 0) setOf(previous) else emptySet(),
-            )
+            steps +=
+                PlannedStep(
+                    stepIndex = index,
+                    call = ToolCall(id = "${tool}_${UUID.randomUUID()}", toolName = tool, arguments = args),
+                    description = description,
+                    riskLevel = def?.riskLevel ?: RiskLevel.HIGH,
+                    requiresConfirmation = confirm || def?.requiresConfirmation == true,
+                    targetApp = intent.targetApp,
+                    requiredCapability = intent.requiredCapabilities.firstOrNull(),
+                    preconditions = intent.preconditions,
+                    verificationCondition = verification,
+                    retryPolicy = RetryPolicy(maxAttempts = retries.coerceIn(1, 3), backoffMs = 250L),
+                    timeoutMs = def?.timeoutMs,
+                    dependsOn = if (previous >= 0) setOf(previous) else emptySet(),
+                )
             index++
         }
 
         fun openApp() {
-            val args = buildMap {
-                intent.targetApp?.let { put("app_name", it) }
-                intent.targetAppPackage?.let { put("package_name", it) }
-            }
-            add("open_app", args, "Open ${intent.targetApp}", verification = "Foreground package matches or result remains explicitly HANDED_OFF")
+            val args =
+                buildMap {
+                    intent.targetApp?.let { put("app_name", it) }
+                    intent.targetAppPackage?.let { put("package_name", it) }
+                }
+            add(
+                "open_app",
+                args,
+                "Open ${intent.targetApp}",
+                verification = "Foreground package matches or result remains explicitly HANDED_OFF",
+            )
         }
 
         fun observe(description: String) {
@@ -310,19 +326,40 @@ class ComposableTaskPlanner(
                 val query = intent.parameters.getValue("query")
                 when {
                     intent.targetApp?.contains("YouTube", ignoreCase = true) == true ->
-                        add("youtube_open", mapOf("query" to query), "Open YouTube results for '$query'", verification = "YouTube intent dispatched; results/playback not inferred")
+                        add(
+                            "youtube_open",
+                            mapOf("query" to query),
+                            "Open YouTube results for '$query'",
+                            verification = "YouTube intent dispatched; results/playback not inferred",
+                        )
                     intent.targetApp?.contains("Spotify", ignoreCase = true) == true ->
-                        add("media_search", mapOf("query" to query, "app_name" to "Spotify"), "Open Spotify results for '$query'", verification = "Spotify search intent dispatched; playback not inferred")
+                        add(
+                            "media_search",
+                            mapOf("query" to query, "app_name" to "Spotify"),
+                            "Open Spotify results for '$query'",
+                            verification = "Spotify search intent dispatched; playback not inferred",
+                        )
                     isBrowser(intent.targetApp, intent.targetAppPackage) ->
-                        add("web_search", mapOf("query" to query, "browser" to intent.targetApp.orEmpty()), "Search the web for '$query'", verification = "Browser search intent dispatched; page content not inferred")
+                        add(
+                            "web_search",
+                            mapOf("query" to query, "browser" to intent.targetApp.orEmpty()),
+                            "Search the web for '$query'",
+                            verification = "Browser search intent dispatched; page content not inferred",
+                        )
                     else -> semanticSearch(query)
                 }
             }
-            UserGoal.NAVIGATE -> add("open_maps", mapOf("query" to intent.parameters.getValue("query")), "Open Maps for '${intent.targetEntity}'")
+            UserGoal.NAVIGATE ->
+                add(
+                    "open_maps",
+                    mapOf("query" to intent.parameters.getValue("query")),
+                    "Open Maps for '${intent.targetEntity}'",
+                )
             UserGoal.DRAFT_CONTENT,
             UserGoal.SCHEDULE,
             UserGoal.DEVICE_SETTINGS,
-            UserGoal.MULTI_STEP_WORKFLOW -> {
+            UserGoal.MULTI_STEP_WORKFLOW,
+            -> {
                 TaskPlanner.planFromCommand(intent.rawCommand).steps.forEach { legacy ->
                     val args = legacy.call.arguments
                     add(legacy.call.toolName, args, legacy.description, legacy.requiresConfirmation)
@@ -387,8 +424,19 @@ class ComposableTaskPlanner(
         }
         if (!Regex("""(?i)^remember\b""").containsMatchIn(command)) return null
         val darkMode = Regex("""(?i)prefer\s+(dark|light)\s+mode""").find(command)
-        if (darkMode != null) return memoryIntent(command, MemoryCategory.PREFERENCE, "theme", darkMode.groupValues[0].removePrefix("prefer "), "Remember theme preference")
-        val browser = Regex("""(?i)^remember\s+(?:that\s+)?use\s+(.+?)\s+(?:when|for)\s+(?:i\s+ask\s+you\s+to\s+)?search\s+the\s+web$""").find(command)
+        if (darkMode != null) {
+            return memoryIntent(
+                command,
+                MemoryCategory.PREFERENCE,
+                "theme",
+                darkMode.groupValues[0].removePrefix("prefer "),
+                "Remember theme preference",
+            )
+        }
+        val browser =
+            Regex(
+                """(?i)^remember\s+(?:that\s+)?use\s+(.+?)\s+(?:when|for)\s+(?:i\s+ask\s+you\s+to\s+)?search\s+the\s+web$""",
+            ).find(command)
         if (browser != null) {
             val appName = browser.groupValues[1].trim()
             val app = appRegistry.findByName(appName) ?: return clarification(command, "I couldn't find '$appName' installed. Which browser should I use?")
@@ -401,38 +449,64 @@ class ComposableTaskPlanner(
         }
         val value = command.replace(Regex("""(?i)^remember\s+(?:that\s+)?"""), "").trim()
         if (value.isEmpty()) return clarification(command, "What would you like me to remember?")
-        return memoryIntent(command, MemoryCategory.FACT, "explicit_fact_${System.currentTimeMillis()}", value, "Remember explicitly approved fact")
-    }
-
-    private fun memoryIntent(command: String, category: MemoryCategory, key: String, value: String, action: String) =
-        IntentRepresentation(
-            rawCommand = command,
-            goal = UserGoal.REMEMBER,
-            action = action,
-            parameters = mapOf("category" to category.name, "key" to key, "value" to value),
-            constraints = setOf("Store only this explicitly approved, non-secret value"),
-            expectedOutcome = "The approved memory is stored locally and can be inspected or deleted.",
+        return memoryIntent(
+            command,
+            MemoryCategory.FACT,
+            "explicit_fact_${System.currentTimeMillis()}",
+            value,
+            "Remember explicitly approved fact",
         )
-
-    private fun extractQuery(remainder: String): String = remainder
-        .replace(Regex("""(?i)^\s*(?:search\s+for|search|play|find)\s*"""), "")
-        .replace(Regex("""(?i)^\s*(?:on|in)\s+"""), "")
-        .trim()
-
-    private fun cleanEntity(value: String, pattern: Regex): String = value
-        .replace(pattern, " ")
-        .replace(Regex("""\s+"""), " ")
-        .trim()
-
-    private fun containsAction(value: String, vararg actions: String): Boolean = actions.any {
-        Regex("""\b${Regex.escape(it)}\b""", RegexOption.IGNORE_CASE).containsMatchIn(value)
     }
 
-    private fun isBrowser(label: String?, packageName: String?): Boolean =
+    private fun memoryIntent(
+        command: String,
+        category: MemoryCategory,
+        key: String,
+        value: String,
+        action: String,
+    ) = IntentRepresentation(
+        rawCommand = command,
+        goal = UserGoal.REMEMBER,
+        action = action,
+        parameters = mapOf("category" to category.name, "key" to key, "value" to value),
+        constraints = setOf("Store only this explicitly approved, non-secret value"),
+        expectedOutcome = "The approved memory is stored locally and can be inspected or deleted.",
+    )
+
+    private fun extractQuery(remainder: String): String =
+        remainder
+            .replace(Regex("""(?i)^\s*(?:search\s+for|search|play|find)\s*"""), "")
+            .replace(Regex("""(?i)^\s*(?:on|in)\s+"""), "")
+            .trim()
+
+    private fun cleanEntity(
+        value: String,
+        pattern: Regex,
+    ): String =
+        value
+            .replace(pattern, " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+
+    private fun containsAction(
+        value: String,
+        vararg actions: String,
+    ): Boolean =
+        actions.any {
+            Regex("""\b${Regex.escape(it)}\b""", RegexOption.IGNORE_CASE).containsMatchIn(value)
+        }
+
+    private fun isBrowser(
+        label: String?,
+        packageName: String?,
+    ): Boolean =
         label?.contains("chrome", true) == true || label?.contains("browser", true) == true ||
             packageName == "com.android.chrome"
 
-    private fun clarification(command: String, question: String) = IntentRepresentation(
+    private fun clarification(
+        command: String,
+        question: String,
+    ) = IntentRepresentation(
         rawCommand = command,
         goal = UserGoal.CLARIFICATION_NEEDED,
         action = "clarify",

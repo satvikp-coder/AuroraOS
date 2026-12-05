@@ -7,21 +7,32 @@ import java.util.UUID
 /** Only explicitly approved, bounded, non-secret memories may be saved. */
 interface MemoryStore {
     fun save(entry: MemoryEntry): Boolean
-    fun get(category: MemoryCategory, key: String): MemoryEntry?
+
+    fun get(
+        category: MemoryCategory,
+        key: String,
+    ): MemoryEntry?
+
     fun listAll(): List<MemoryEntry>
+
     fun delete(id: String): Boolean
+
     fun clearAll(): Boolean
 }
 
 object SensitiveMemoryGuard {
-    private val blockedWords = Regex(
-        """(?i)(?<![A-Za-z0-9])(?:password|passcode|otp|pin|token|cvv|secret|api[_ -]?key|private[_ -]?key|credit[_ -]?card|debit[_ -]?card|auth(?:entication)?[_ -]?code)(?![A-Za-z0-9])"""
-    )
+    private val blockedWords =
+        Regex(
+            """(?i)(?<![A-Za-z0-9])(?:password|passcode|otp|pin|token|cvv|secret|api[_ -]?key|private[_ -]?key|credit[_ -]?card|debit[_ -]?card|auth(?:entication)?[_ -]?code)(?![A-Za-z0-9])""",
+        )
     private val cardNumber = Regex("""(?<!\d)(?:\d[ -]*?){13,19}(?!\d)""")
     private val jwt = Regex("""\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b""")
     private val privateKey = Regex("""-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----""")
 
-    fun isAllowed(key: String, value: String): Boolean {
+    fun isAllowed(
+        key: String,
+        value: String,
+    ): Boolean {
         val combined = "$key $value"
         return !blockedWords.containsMatchIn(combined) &&
             !cardNumber.containsMatchIn(combined) &&
@@ -45,7 +56,10 @@ class InMemoryMemoryStore : MemoryStore {
     }
 
     @Synchronized
-    override fun get(category: MemoryCategory, key: String): MemoryEntry? =
+    override fun get(
+        category: MemoryCategory,
+        key: String,
+    ): MemoryEntry? =
         entries.values.filter { it.category == category && it.key.equals(key, ignoreCase = true) }
             .maxByOrNull { it.updatedAtEpochMs }
 

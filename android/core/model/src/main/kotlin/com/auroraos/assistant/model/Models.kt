@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
 enum class RiskLevel {
     LOW,
     MODERATE,
-    HIGH
+    HIGH,
 }
 
 @Serializable
@@ -18,14 +18,14 @@ enum class StepStatus {
     SUCCEEDED,
     FAILED,
     CANCELLED,
-    SKIPPED
+    SKIPPED,
 }
 
 @Serializable
 data class ToolCall(
     val id: String,
     val toolName: String,
-    val arguments: Map<String, String> = emptyMap()
+    val arguments: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -33,7 +33,7 @@ enum class ExecutionOutcome {
     HANDED_OFF,
     COMPLETED,
     FAILED,
-    UNSUPPORTED
+    UNSUPPORTED,
 }
 
 @Serializable
@@ -46,7 +46,7 @@ data class ToolResult(
     val requiresUserInteraction: Boolean = false,
     val outcome: ExecutionOutcome = if (success && verified) ExecutionOutcome.COMPLETED else ExecutionOutcome.FAILED,
     val retryable: Boolean = false,
-    val data: Map<String, String> = emptyMap()
+    val data: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -81,7 +81,7 @@ data class ActionPlan(
     val understoodIntent: String,
     val steps: List<PlannedStep>,
     val expectedOutcome: String = "",
-    val isCancelled: Boolean = false
+    val isCancelled: Boolean = false,
 )
 
 @Serializable
@@ -91,7 +91,7 @@ data class ChatMessage(
     val text: String,
     val timestampMs: Long,
     val plan: ActionPlan? = null,
-    val isStreaming: Boolean = false
+    val isStreaming: Boolean = false,
 )
 
 @Serializable
@@ -102,13 +102,13 @@ data class TaskHistoryEntry(
     val timestampMs: Long,
     val finalStatus: StepStatus,
     val summary: String,
-    val steps: List<PlannedStep>
+    val steps: List<PlannedStep>,
 )
 
 @Serializable
 data class AppTarget(
     val packageName: String,
-    val label: String
+    val label: String,
 )
 
 @Serializable
@@ -119,5 +119,5 @@ data class AssistantSettings(
     val offlineOnlyMode: Boolean = true,
     val persistTaskHistory: Boolean = false,
     val modelPath: String? = null,
-    val maxContextTokens: Int = 1024
+    val maxContextTokens: Int = 1024,
 )

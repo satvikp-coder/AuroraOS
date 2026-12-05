@@ -6,24 +6,24 @@ import com.auroraos.assistant.model.MemoryEntry
 import com.auroraos.assistant.model.ScreenContext
 import com.auroraos.assistant.model.TaskState
 import com.auroraos.assistant.model.UserGoal
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlinx.coroutines.test.runTest
 
 class ComposableTaskPlannerAndEngineTest {
-
-    private val registry = AppDiscoveryRegistry(
-        listOf(
-            AppCapability("com.grofers.customerapp", "Blinkit", isLaunchable = true),
-            AppCapability("com.google.android.youtube", "YouTube", isLaunchable = true),
-            AppCapability("com.google.android.apps.maps", "Maps", isLaunchable = true),
-            AppCapability("com.android.chrome", "Chrome", isLaunchable = true),
-            AppCapability("com.whatsapp", "WhatsApp", isLaunchable = true),
+    private val registry =
+        AppDiscoveryRegistry(
+            listOf(
+                AppCapability("com.grofers.customerapp", "Blinkit", isLaunchable = true),
+                AppCapability("com.google.android.youtube", "YouTube", isLaunchable = true),
+                AppCapability("com.google.android.apps.maps", "Maps", isLaunchable = true),
+                AppCapability("com.android.chrome", "Chrome", isLaunchable = true),
+                AppCapability("com.whatsapp", "WhatsApp", isLaunchable = true),
+            ),
         )
-    )
 
     @Test
     fun `understands shopping, search, navigation, and communication intents accurately`() {
@@ -57,32 +57,43 @@ class ComposableTaskPlannerAndEngineTest {
     }
 
     @Test
-    fun `engine never marks shopping task completed merely because app launched`() = runTest {
-        val planner = ComposableTaskPlanner(registry)
-        val observer = object : ScreenObserver {
-            override val isAccessibilityEnabled: Boolean = false
-            override fun currentScreen(): ScreenContext? = null
-            override fun clickByLabel(label: String): Boolean = false
-            override fun inputText(hintOrLabel: String, text: String): Boolean = false
-            override fun scrollForward(): Boolean = false
-        }
-        val handoffExecutor = object : ToolExecutor {
-            override suspend fun execute(call: com.auroraos.assistant.model.ToolCall) = com.auroraos.assistant.model.ToolResult(
-                callId = call.id,
-                toolName = call.toolName,
-                success = true,
-                verified = true,
-                message = "Application launch handed off",
-                outcome = com.auroraos.assistant.model.ExecutionOutcome.HANDED_OFF,
-            )
-        }
-        val engine = TaskExecutionEngine(planner, ActionBroker(handoffExecutor), observer)
+    fun `engine never marks shopping task completed merely because app launched`() =
+        runTest {
+            val planner = ComposableTaskPlanner(registry)
+            val observer =
+                object : ScreenObserver {
+                    override val isAccessibilityEnabled: Boolean = false
 
-        val result = engine.execute("Open Blinkit and order Maggi")
-        assertEquals(TaskState.WAITING_FOR_USER, result.state)
-        assertFalse(result.stateHistory.contains(TaskState.OBSERVING))
-        assertTrue(result.stateHistory.contains(TaskState.VERIFYING))
-    }
+                    override fun currentScreen(): ScreenContext? = null
+
+                    override fun clickByLabel(label: String): Boolean = false
+
+                    override fun inputText(
+                        hintOrLabel: String,
+                        text: String,
+                    ): Boolean = false
+
+                    override fun scrollForward(): Boolean = false
+                }
+            val handoffExecutor =
+                object : ToolExecutor {
+                    override suspend fun execute(call: com.auroraos.assistant.model.ToolCall) =
+                        com.auroraos.assistant.model.ToolResult(
+                            callId = call.id,
+                            toolName = call.toolName,
+                            success = true,
+                            verified = true,
+                            message = "Application launch handed off",
+                            outcome = com.auroraos.assistant.model.ExecutionOutcome.HANDED_OFF,
+                        )
+                }
+            val engine = TaskExecutionEngine(planner, ActionBroker(handoffExecutor), observer)
+
+            val result = engine.execute("Open Blinkit and order Maggi")
+            assertEquals(TaskState.WAITING_FOR_USER, result.state)
+            assertFalse(result.stateHistory.contains(TaskState.OBSERVING))
+            assertTrue(result.stateHistory.contains(TaskState.VERIFYING))
+        }
 
     @Test
     fun `memory store saves approved preferences and blocks sensitive secrets`() {
@@ -95,8 +106,8 @@ class ComposableTaskPlannerAndEngineTest {
                     key = "theme",
                     value = "dark mode",
                     userApproved = true,
-                )
-            )
+                ),
+            ),
         )
         assertEquals("dark mode", store.get(MemoryCategory.PREFERENCE, "theme")?.value)
 
@@ -109,8 +120,8 @@ class ComposableTaskPlannerAndEngineTest {
                     key = "bank_otp",
                     value = "123456",
                     userApproved = true,
-                )
-            )
+                ),
+            ),
         )
         assertNull(store.get(MemoryCategory.FACT, "bank_otp"))
 
@@ -120,14 +131,15 @@ class ComposableTaskPlannerAndEngineTest {
 
     @Test
     fun `screen text sanitizer strips OTPs and card numbers`() {
-        val sanitized = ScreenTextSanitizer.sanitize(
-            listOf(
-                "Search for Maggi",
-                "Your verification OTP is 482910",
-                "4111 2222 3333 4444",
-                "Add to Cart",
+        val sanitized =
+            ScreenTextSanitizer.sanitize(
+                listOf(
+                    "Search for Maggi",
+                    "Your verification OTP is 482910",
+                    "4111 2222 3333 4444",
+                    "Add to Cart",
+                ),
             )
-        )
         assertEquals(listOf("Search for Maggi", "Add to Cart"), sanitized)
     }
 }

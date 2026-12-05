@@ -37,11 +37,12 @@ object AuroraRuntime {
         AndroidAppDiscovery.populateRegistry(appContext, registry)
         memory.listAll().filter { it.category == com.auroraos.assistant.model.MemoryCategory.APP_ALIAS }
             .forEach { registry.registerAlias(it.key, it.value) }
-        val planner = ComposableTaskPlanner(
-            registry,
-            memory,
-            isAccessibilityAvailable = { AuroraAccessibilityService.instance != null },
-        )
+        val planner =
+            ComposableTaskPlanner(
+                registry,
+                memory,
+                isAccessibilityAvailable = { AuroraAccessibilityService.instance != null },
+            )
         return State(registry, memory, persistence, planner).also { state = it }
     }
 
@@ -56,13 +57,14 @@ object AuroraRuntime {
     fun createExecutionEngine(context: Context): TaskExecutionEngine {
         val appContext = context.applicationContext
         val current = initialize(appContext)
-        val broker = ActionBroker(
-            executor = AndroidToolExecutor(appContext, current.registry),
-            permissionChecker = { permissions ->
-                permissions.all { ContextCompat.checkSelfPermission(appContext, it) == PackageManager.PERMISSION_GRANTED }
-            },
-            accessibilityEnabled = { AuroraAccessibilityService.instance != null },
-        )
+        val broker =
+            ActionBroker(
+                executor = AndroidToolExecutor(appContext, current.registry),
+                permissionChecker = { permissions ->
+                    permissions.all { ContextCompat.checkSelfPermission(appContext, it) == PackageManager.PERMISSION_GRANTED }
+                },
+                accessibilityEnabled = { AuroraAccessibilityService.instance != null },
+            )
         return TaskExecutionEngine(
             planner = current.planner,
             broker = broker,

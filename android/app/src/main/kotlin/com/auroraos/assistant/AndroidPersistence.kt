@@ -18,9 +18,10 @@ import kotlinx.serialization.json.Json
 class AndroidMemoryStore(context: Context) : MemoryStore {
     private val preferences = context.applicationContext.getSharedPreferences("aurora_approved_memory", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
-    private val delegate = InMemoryMemoryStore().also { store ->
-        readEntries().forEach { store.save(it) }
-    }
+    private val delegate =
+        InMemoryMemoryStore().also { store ->
+            readEntries().forEach { store.save(it) }
+        }
 
     @Synchronized
     override fun save(entry: MemoryEntry): Boolean {
@@ -32,7 +33,10 @@ class AndroidMemoryStore(context: Context) : MemoryStore {
     }
 
     @Synchronized
-    override fun get(category: com.auroraos.assistant.model.MemoryCategory, key: String): MemoryEntry? = delegate.get(category, key)
+    override fun get(
+        category: com.auroraos.assistant.model.MemoryCategory,
+        key: String,
+    ): MemoryEntry? = delegate.get(category, key)
 
     @Synchronized
     override fun listAll(): List<MemoryEntry> = delegate.listAll()
@@ -61,17 +65,19 @@ class AndroidMemoryStore(context: Context) : MemoryStore {
         persist()
     }
 
-    private fun readEntries(): List<MemoryEntry> = try {
-        preferences.getString(KEY_ENTRIES, null)?.let { json.decodeFromString<List<MemoryEntry>>(it) }.orEmpty()
-    } catch (_: Exception) {
-        emptyList()
-    }
+    private fun readEntries(): List<MemoryEntry> =
+        try {
+            preferences.getString(KEY_ENTRIES, null)?.let { json.decodeFromString<List<MemoryEntry>>(it) }.orEmpty()
+        } catch (_: Exception) {
+            emptyList()
+        }
 
-    private fun persist(): Boolean = try {
-        preferences.edit().putString(KEY_ENTRIES, json.encodeToString(delegate.listAll())).commit()
-    } catch (_: Exception) {
-        false
-    }
+    private fun persist(): Boolean =
+        try {
+            preferences.edit().putString(KEY_ENTRIES, json.encodeToString(delegate.listAll())).commit()
+        } catch (_: Exception) {
+            false
+        }
 
     private companion object {
         const val KEY_ENTRIES = "entries_v1"
@@ -94,44 +100,52 @@ class AndroidLocalPersistence(context: Context) {
     private val json = Json { ignoreUnknownKeys = true }
 
     fun loadSettings(): AssistantSettings = decode(SETTINGS_KEY) ?: AssistantSettings()
+
     fun saveSettings(settings: AssistantSettings): Boolean = encode(SETTINGS_KEY, settings)
 
-    fun loadHistory(): List<TaskHistoryEntry> = decode<List<StoredTaskHistoryEntry>>(HISTORY_KEY).orEmpty().map { saved ->
-        TaskHistoryEntry(
-            planId = saved.planId,
-            userCommand = "Saved task (request and results redacted)",
-            understoodIntent = saved.understoodIntent,
-            timestampMs = saved.timestampMs,
-            finalStatus = saved.finalStatus,
-            summary = saved.finalStatus.name,
-            steps = emptyList(),
-        )
-    }
-
-    fun saveHistory(history: List<TaskHistoryEntry>): Boolean = encode(
-        HISTORY_KEY,
-        history.take(50).map { entry ->
-            StoredTaskHistoryEntry(
-                planId = entry.planId,
-                understoodIntent = entry.understoodIntent,
-                timestampMs = entry.timestampMs,
-                finalStatus = entry.finalStatus,
-                toolNames = entry.steps.map { it.call.toolName },
+    fun loadHistory(): List<TaskHistoryEntry> =
+        decode<List<StoredTaskHistoryEntry>>(HISTORY_KEY).orEmpty().map { saved ->
+            TaskHistoryEntry(
+                planId = saved.planId,
+                userCommand = "Saved task (request and results redacted)",
+                understoodIntent = saved.understoodIntent,
+                timestampMs = saved.timestampMs,
+                finalStatus = saved.finalStatus,
+                summary = saved.finalStatus.name,
+                steps = emptyList(),
             )
-        },
-    )
+        }
 
-    private inline fun <reified T> decode(key: String): T? = try {
-        preferences.getString(key, null)?.let { json.decodeFromString<T>(it) }
-    } catch (_: Exception) {
-        null
-    }
+    fun saveHistory(history: List<TaskHistoryEntry>): Boolean =
+        encode(
+            HISTORY_KEY,
+            history.take(50).map { entry ->
+                StoredTaskHistoryEntry(
+                    planId = entry.planId,
+                    understoodIntent = entry.understoodIntent,
+                    timestampMs = entry.timestampMs,
+                    finalStatus = entry.finalStatus,
+                    toolNames = entry.steps.map { it.call.toolName },
+                )
+            },
+        )
 
-    private inline fun <reified T> encode(key: String, value: T): Boolean = try {
-        preferences.edit().putString(key, json.encodeToString(value)).commit()
-    } catch (_: Exception) {
-        false
-    }
+    private inline fun <reified T> decode(key: String): T? =
+        try {
+            preferences.getString(key, null)?.let { json.decodeFromString<T>(it) }
+        } catch (_: Exception) {
+            null
+        }
+
+    private inline fun <reified T> encode(
+        key: String,
+        value: T,
+    ): Boolean =
+        try {
+            preferences.edit().putString(key, json.encodeToString(value)).commit()
+        } catch (_: Exception) {
+            false
+        }
 
     private companion object {
         const val SETTINGS_KEY = "settings_v1"

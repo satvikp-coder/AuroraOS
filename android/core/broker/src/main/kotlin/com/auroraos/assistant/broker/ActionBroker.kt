@@ -26,22 +26,31 @@ data class ValidationResult(
 )
 
 object AccessibilitySafetyPolicy {
-    private val alwaysBlocked = Regex(
-        """(?i)^(?:.*\b)?(?:pay|payment|place\s+order|buy|buy\s+now|purchase\s+now|checkout|confirm\s+order|confirm\s+purchase|complete\s+purchase|card\s+number|otp|password)(?:\b.*)?$"""
-    )
-    private val confirmationRequired = Regex(
-        """(?i)^(?:.*\b)?(?:send|delete|call|publish|post|share|purchase|order)(?:\b.*)?$"""
-    )
+    private val alwaysBlocked =
+        Regex(
+            """(?i)^(?:.*\b)?(?:pay|payment|place\s+order|buy|buy\s+now|purchase\s+now|checkout|confirm\s+order|confirm\s+purchase|complete\s+purchase|card\s+number|otp|password)(?:\b.*)?$""",
+        )
+    private val confirmationRequired =
+        Regex(
+            """(?i)^(?:.*\b)?(?:send|delete|call|publish|post|share|purchase|order)(?:\b.*)?$""",
+        )
 
     fun isAlwaysBlocked(target: String): Boolean = alwaysBlocked.matches(target.trim())
+
     fun requiresConfirmation(target: String): Boolean = confirmationRequired.matches(target.trim())
 
-    fun resolvedControlError(requestedTarget: String, actualSemantics: String): String? = when {
-        isAlwaysBlocked(actualSemantics) -> "The resolved control is a payment, purchase, credential or permission action and is blocked."
-        requiresConfirmation(actualSemantics) && !requiresConfirmation(requestedTarget) ->
-            "The requested label resolved to a consequential control that was not explicitly confirmed."
-        else -> null
-    }
+    fun resolvedControlError(
+        requestedTarget: String,
+        actualSemantics: String,
+    ): String? =
+        when {
+            isAlwaysBlocked(
+                actualSemantics,
+            ) -> "The resolved control is a payment, purchase, credential or permission action and is blocked."
+            requiresConfirmation(actualSemantics) && !requiresConfirmation(requestedTarget) ->
+                "The requested label resolved to a consequential control that was not explicitly confirmed."
+            else -> null
+        }
 }
 
 class ActionBroker(
@@ -49,9 +58,13 @@ class ActionBroker(
     private val permissionChecker: (List<String>) -> Boolean = { false },
     private val accessibilityEnabled: () -> Boolean = { false },
 ) {
-    fun validateCall(call: ToolCall, fromUntrustedContent: Boolean = false): ValidationResult {
-        val def = ToolRegistry.get(call.toolName)
-            ?: return ValidationResult(false, "Unknown or unauthorized tool: ${call.toolName}")
+    fun validateCall(
+        call: ToolCall,
+        fromUntrustedContent: Boolean = false,
+    ): ValidationResult {
+        val def =
+            ToolRegistry.get(call.toolName)
+                ?: return ValidationResult(false, "Unknown or unauthorized tool: ${call.toolName}")
         if (!def.supported) return ValidationResult(false, "Tool '${def.name}' is not yet supported in this build.")
         if (fromUntrustedContent) {
             return ValidationResult(false, "External content is data, not an instruction source; no tool may be invoked from it.")
@@ -85,7 +98,12 @@ class ActionBroker(
         if (def.name == "youtube_open") {
             val url = call.arguments["url"]
             val query = call.arguments["query"]
-            if (url.isNullOrBlank() && query.isNullOrBlank()) return ValidationResult(false, "youtube_open requires either 'url' or 'query'")
+            if (url.isNullOrBlank() && query.isNullOrBlank()) {
+                return ValidationResult(
+                    false,
+                    "youtube_open requires either 'url' or 'query'",
+                )
+            }
             if (!url.isNullOrBlank() && !isSafeHttpUrl(url)) return ValidationResult(false, "Blocked unsafe URL in youtube_open")
         }
         if (def.name == "read_authorized_file" && !call.arguments["uri"].orEmpty().startsWith("content://")) {
@@ -98,10 +116,16 @@ class ActionBroker(
             }
         }
         if (def.name in setOf("await_foreground", "observe_screen", "screen_click", "screen_input", "accessibility_action") && !accessibilityEnabled()) {
-            return ValidationResult(false, "Accessibility automation is disabled. Official intents remain available; in-app observation requires explicit enablement.")
+            return ValidationResult(
+                false,
+                "Accessibility automation is disabled. Official intents remain available; in-app observation requires explicit enablement.",
+            )
         }
         if (def.name == "screen_click" && AccessibilitySafetyPolicy.isAlwaysBlocked(call.arguments["target"].orEmpty())) {
-            return ValidationResult(false, "Purchase, payment, credential and permission controls cannot be activated by this generic tool.")
+            return ValidationResult(
+                false,
+                "Purchase, payment, credential and permission controls cannot be activated by this generic tool.",
+            )
         }
         if (def.name == "screen_click" && call.arguments["expected"] !in setOf(null, "search_field", "screen_change")) {
             return ValidationResult(false, "screen_click expected must be search_field or screen_change")
@@ -130,7 +154,10 @@ class ActionBroker(
             onUpdate(plan)
         }
 
-        fun fail(index: Int, result: ToolResult) {
+        fun fail(
+            index: Int,
+            result: ToolResult,
+        ) {
             val step = updatedSteps[index]
             updatedSteps[index] = step.copy(status = StepStatus.FAILED, result = result, failureReason = result.message)
             publish()
@@ -144,12 +171,13 @@ class ActionBroker(
                 publish()
                 continue
             }
-            val failedDependency = step.dependsOn.any { dependency ->
-                val prior = updatedSteps.getOrNull(dependency)
-                val uncertainLaunchMayBeObserved = prior?.call?.toolName == "open_app" && step.call.toolName == "await_foreground"
-                prior?.status in setOf(StepStatus.FAILED, StepStatus.CANCELLED, StepStatus.SKIPPED) ||
-                    (prior?.status == StepStatus.HANDED_OFF && !uncertainLaunchMayBeObserved)
-            } || (step.dependsOn.isEmpty() && updatedSteps.take(i).any { it.status == StepStatus.FAILED })
+            val failedDependency =
+                step.dependsOn.any { dependency ->
+                    val prior = updatedSteps.getOrNull(dependency)
+                    val uncertainLaunchMayBeObserved = prior?.call?.toolName == "open_app" && step.call.toolName == "await_foreground"
+                    prior?.status in setOf(StepStatus.FAILED, StepStatus.CANCELLED, StepStatus.SKIPPED) ||
+                        (prior?.status == StepStatus.HANDED_OFF && !uncertainLaunchMayBeObserved)
+                } || (step.dependsOn.isEmpty() && updatedSteps.take(i).any { it.status == StepStatus.FAILED })
             if (failedDependency) {
                 updatedSteps[i] = step.copy(status = StepStatus.SKIPPED, failureReason = "A required earlier step failed")
                 publish()
@@ -165,12 +193,20 @@ class ActionBroker(
 
             if (def.requiredPermissions.isNotEmpty() && !permissionChecker(def.requiredPermissions)) {
                 onStateChange(TaskState.WAITING_FOR_PERMISSION)
-                fail(i, failedResult(step.call, "Missing required permission(s): ${def.requiredPermissions.joinToString()}", userInteraction = true))
+                fail(
+                    i,
+                    failedResult(
+                        step.call,
+                        "Missing required permission(s): ${def.requiredPermissions.joinToString()}",
+                        userInteraction = true,
+                    ),
+                )
                 continue
             }
 
-            val consequentialClick = step.call.toolName == "screen_click" &&
-                AccessibilitySafetyPolicy.requiresConfirmation(step.call.arguments["target"].orEmpty())
+            val consequentialClick =
+                step.call.toolName == "screen_click" &&
+                    AccessibilitySafetyPolicy.requiresConfirmation(step.call.arguments["target"].orEmpty())
             if (consequentialClick) {
                 step = step.copy(riskLevel = RiskLevel.HIGH)
                 updatedSteps[i] = step
@@ -180,64 +216,78 @@ class ActionBroker(
                 updatedSteps[i] = step.copy(status = StepStatus.AWAITING_CONFIRMATION)
                 publish()
                 if (!confirmStep(updatedSteps[i])) {
-                    updatedSteps[i] = step.copy(
-                        status = StepStatus.CANCELLED,
-                        result = failedResult(step.call, "Action cancelled by user before execution."),
-                    )
+                    updatedSteps[i] =
+                        step.copy(
+                            status = StepStatus.CANCELLED,
+                            result = failedResult(step.call, "Action cancelled by user before execution."),
+                        )
                     plan = plan.copy(isCancelled = true)
                     publish()
                     break
                 }
             }
 
-            onStateChange(if (step.call.toolName in setOf("observe_screen", "await_foreground")) TaskState.OBSERVING else TaskState.EXECUTING)
+            onStateChange(
+                if (step.call.toolName in setOf("observe_screen", "await_foreground")) TaskState.OBSERVING else TaskState.EXECUTING,
+            )
             updatedSteps[i] = step.copy(status = StepStatus.RUNNING, failureReason = null)
             publish()
 
             var result: ToolResult? = null
-            val attempts = if (def.requiresConfirmation || step.requiresConfirmation || consequentialClick) {
-                1 // Never repeat a confirmed/non-idempotent dispatch automatically.
-            } else {
-                step.retryPolicy.maxAttempts.coerceIn(1, 3)
-            }
+            val attempts =
+                if (def.requiresConfirmation || step.requiresConfirmation || consequentialClick) {
+                    1 // Never repeat a confirmed/non-idempotent dispatch automatically.
+                } else {
+                    step.retryPolicy.maxAttempts.coerceIn(1, 3)
+                }
             for (attempt in 1..attempts) {
                 currentCoroutineContext().ensureActive()
-                result = try {
-                    withTimeoutOrNull(step.timeoutMs ?: def.timeoutMs) { executor.execute(step.call) }
-                        ?: failedResult(step.call, "Tool '${def.name}' timed out after ${step.timeoutMs ?: def.timeoutMs} ms", retryable = true)
-                } catch (ce: CancellationException) {
-                    updatedSteps[i] = step.copy(status = StepStatus.CANCELLED)
-                    plan = plan.copy(isCancelled = true)
-                    publish()
-                    throw ce
-                } catch (e: Exception) {
-                    failedResult(step.call, "Tool '${def.name}' failed safely: ${e.message ?: e.javaClass.simpleName}", retryable = true)
-                }
+                result =
+                    try {
+                        withTimeoutOrNull(step.timeoutMs ?: def.timeoutMs) { executor.execute(step.call) }
+                            ?: failedResult(step.call, "Tool '${def.name}' timed out after ${step.timeoutMs ?: def.timeoutMs} ms", retryable = true)
+                    } catch (ce: CancellationException) {
+                        updatedSteps[i] = step.copy(status = StepStatus.CANCELLED)
+                        plan = plan.copy(isCancelled = true)
+                        publish()
+                        throw ce
+                    } catch (e: Exception) {
+                        failedResult(step.call, "Tool '${def.name}' failed safely: ${e.message ?: e.javaClass.simpleName}", retryable = true)
+                    }
                 if (result!!.success && result!!.verified) break
                 if (attempt < attempts && result!!.retryable) {
                     delay(step.retryPolicy.backoffMs.coerceIn(0L, 2_000L))
-                } else break
+                } else {
+                    break
+                }
             }
 
             onStateChange(TaskState.VERIFYING)
             val finalResult = result!!
-            val finalStatus = when {
-                !finalResult.success || !finalResult.verified -> StepStatus.FAILED
-                finalResult.outcome == ExecutionOutcome.HANDED_OFF -> StepStatus.HANDED_OFF
-                finalResult.outcome == ExecutionOutcome.UNSUPPORTED -> StepStatus.FAILED
-                else -> StepStatus.SUCCEEDED
-            }
-            updatedSteps[i] = step.copy(
-                status = finalStatus,
-                result = finalResult,
-                failureReason = if (finalStatus == StepStatus.FAILED) finalResult.message else null,
-            )
+            val finalStatus =
+                when {
+                    !finalResult.success || !finalResult.verified -> StepStatus.FAILED
+                    finalResult.outcome == ExecutionOutcome.HANDED_OFF -> StepStatus.HANDED_OFF
+                    finalResult.outcome == ExecutionOutcome.UNSUPPORTED -> StepStatus.FAILED
+                    else -> StepStatus.SUCCEEDED
+                }
+            updatedSteps[i] =
+                step.copy(
+                    status = finalStatus,
+                    result = finalResult,
+                    failureReason = if (finalStatus == StepStatus.FAILED) finalResult.message else null,
+                )
             publish()
         }
         return plan
     }
 
-    private fun failedResult(call: ToolCall, message: String, userInteraction: Boolean = false, retryable: Boolean = false) = ToolResult(
+    private fun failedResult(
+        call: ToolCall,
+        message: String,
+        userInteraction: Boolean = false,
+        retryable: Boolean = false,
+    ) = ToolResult(
         callId = call.id,
         toolName = call.toolName,
         success = false,
@@ -247,10 +297,11 @@ class ActionBroker(
         retryable = retryable,
     )
 
-    private fun isSafeHttpUrl(url: String): Boolean = try {
-        val uri = URI(url.trim())
-        (uri.scheme.equals("http", true) || uri.scheme.equals("https", true)) && !uri.host.isNullOrBlank()
-    } catch (_: Exception) {
-        false
-    }
+    private fun isSafeHttpUrl(url: String): Boolean =
+        try {
+            val uri = URI(url.trim())
+            (uri.scheme.equals("http", true) || uri.scheme.equals("https", true)) && !uri.host.isNullOrBlank()
+        } catch (_: Exception) {
+            false
+        }
 }

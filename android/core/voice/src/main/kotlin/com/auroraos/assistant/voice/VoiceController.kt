@@ -7,25 +7,29 @@ enum class VoiceState {
     SPEAKING,
     PERMISSION_DENIED,
     UNAVAILABLE,
-    ERROR
+    ERROR,
 }
 
 interface SpeechToTextEngine {
     val isAvailable: Boolean
+
     suspend fun recognizeOnce(): String?
+
     fun cancel()
 }
 
 interface TextToSpeechEngine {
     val isAvailable: Boolean
+
     suspend fun speak(text: String): Boolean
+
     fun stop()
 }
 
 class VoiceSessionController(
     private val stt: SpeechToTextEngine,
     private val tts: TextToSpeechEngine,
-    private val hasMicPermission: () -> Boolean
+    private val hasMicPermission: () -> Boolean,
 ) {
     var state: VoiceState = VoiceState.IDLE
         private set
@@ -44,17 +48,18 @@ class VoiceSessionController(
             return null
         }
         state = VoiceState.LISTENING
-        val transcript = try {
-            stt.recognizeOnce()
-        } catch (ce: kotlinx.coroutines.CancellationException) {
-            stt.cancel()
-            state = VoiceState.IDLE
-            throw ce
-        } catch (t: Exception) {
-            state = VoiceState.ERROR
-            lastError = t.message ?: "Speech recognition failed"
-            return null
-        }
+        val transcript =
+            try {
+                stt.recognizeOnce()
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                stt.cancel()
+                state = VoiceState.IDLE
+                throw ce
+            } catch (t: Exception) {
+                state = VoiceState.ERROR
+                lastError = t.message ?: "Speech recognition failed"
+                return null
+            }
         if (transcript.isNullOrBlank()) {
             state = VoiceState.IDLE
             lastError = "No speech detected (silence)."

@@ -8,15 +8,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppDiscoveryRegistryTest {
-
-    private val registry = AppDiscoveryRegistry(
-        listOf(
-            AppCapability("com.grofers.customerapp", "Blinkit", isLaunchable = true),
-            AppCapability("com.google.android.youtube", "YouTube", isLaunchable = true),
-            AppCapability("com.google.android.apps.maps", "Maps", isLaunchable = true),
-            AppCapability("com.android.chrome", "Chrome", isLaunchable = true),
+    private val registry =
+        AppDiscoveryRegistry(
+            listOf(
+                AppCapability("com.grofers.customerapp", "Blinkit", isLaunchable = true),
+                AppCapability("com.google.android.youtube", "YouTube", isLaunchable = true),
+                AppCapability("com.google.android.apps.maps", "Maps", isLaunchable = true),
+                AppCapability("com.android.chrome", "Chrome", isLaunchable = true),
+            ),
         )
-    )
 
     @Test
     fun `distinguishes Blinkit app from Maggi product`() {
@@ -72,12 +72,13 @@ class AppDiscoveryRegistryTest {
 
     @Test
     fun `reports duplicate labels for clarification instead of guessing`() {
-        val duplicates = AppDiscoveryRegistry(
-            listOf(
-                AppCapability("com.example.notes.one", "Notes", true),
-                AppCapability("com.example.notes.two", "Notes", true),
+        val duplicates =
+            AppDiscoveryRegistry(
+                listOf(
+                    AppCapability("com.example.notes.one", "Notes", true),
+                    AppCapability("com.example.notes.two", "Notes", true),
+                ),
             )
-        )
         val matches = duplicates.matchAppsInCommand("Open Notes")
         assertEquals(2, matches.map { it.app.packageName }.distinct().size)
     }

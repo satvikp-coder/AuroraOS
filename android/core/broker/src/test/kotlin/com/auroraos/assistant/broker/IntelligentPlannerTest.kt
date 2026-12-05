@@ -13,14 +13,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class IntelligentPlannerTest {
-    private val apps = listOf(
-        AppCapability("com.grofers.customerapp", "Blinkit", true),
-        AppCapability("com.google.android.youtube", "YouTube", true),
-        AppCapability("com.google.android.apps.maps", "Maps", true),
-        AppCapability("com.android.chrome", "Chrome", true),
-        AppCapability("com.whatsapp", "WhatsApp", true),
-        AppCapability("com.spotify.music", "Spotify", true),
-    )
+    private val apps =
+        listOf(
+            AppCapability("com.grofers.customerapp", "Blinkit", true),
+            AppCapability("com.google.android.youtube", "YouTube", true),
+            AppCapability("com.google.android.apps.maps", "Maps", true),
+            AppCapability("com.android.chrome", "Chrome", true),
+            AppCapability("com.whatsapp", "WhatsApp", true),
+            AppCapability("com.spotify.music", "Spotify", true),
+        )
     private val registry = AppDiscoveryRegistry(apps)
 
     @Test
@@ -67,9 +68,10 @@ class IntelligentPlannerTest {
 
     @Test
     fun `ambiguous labels are never guessed`() {
-        val duplicateRegistry = AppDiscoveryRegistry(
-            listOf(AppCapability("example.one", "Notes", true), AppCapability("example.two", "Notes", true))
-        )
+        val duplicateRegistry =
+            AppDiscoveryRegistry(
+                listOf(AppCapability("example.one", "Notes", true), AppCapability("example.two", "Notes", true)),
+            )
         assertNotNull(ComposableTaskPlanner(duplicateRegistry).understand("Open Notes").clarificationQuestion)
     }
 
@@ -131,77 +133,111 @@ class IntelligentPlannerTest {
     }
 
     @Test
-    fun `approved grocery alias is persistent planner input not a hardcoded command`() = runTest {
-        val planner = ComposableTaskPlanner(registry)
-        val broker = ActionBroker(object : ToolExecutor {
-            override suspend fun execute(call: com.auroraos.assistant.model.ToolCall) = error("No tool should run")
-        })
-        val engine = TaskExecutionEngine(planner, broker)
-        val remembered = engine.execute("Whenever I say grocery shopping, use Blinkit")
-        assertEquals(TaskState.COMPLETED, remembered.state)
-        assertEquals(
-            "com.grofers.customerapp",
-            planner.memoryStore.get(MemoryCategory.APP_ALIAS, "grocery shopping")?.value,
-        )
-        val shopping = planner.understand("order Maggi")
-        assertEquals("Blinkit", shopping.targetApp)
-        assertEquals("Maggi", shopping.targetEntity)
-    }
-
-    @Test
-    fun `approved product variant is applied without changing the base entity`() = runTest {
-        val planner = ComposableTaskPlanner(registry)
-        val engine = TaskExecutionEngine(planner, ActionBroker(object : ToolExecutor {
-            override suspend fun execute(call: com.auroraos.assistant.model.ToolCall) = error("No tool should run")
-        }))
-        assertEquals(TaskState.COMPLETED, engine.execute("Remember my preferred Maggi variant is Masala").state)
-        val shopping = planner.understand("Open Blinkit and order Maggi")
-        assertEquals("Maggi", shopping.targetEntity)
-        assertEquals("Maggi Masala", shopping.parameters["product"])
-    }
-
-    @Test
-    fun `sensitive memory is refused even when explicitly requested`() = runTest {
-        val planner = ComposableTaskPlanner(registry)
-        val engine = TaskExecutionEngine(planner, ActionBroker(object : ToolExecutor {
-            override suspend fun execute(call: com.auroraos.assistant.model.ToolCall) = error("No tool should run")
-        }))
-        val result = engine.execute("Remember that my password is correct horse battery staple")
-        assertEquals(TaskState.FAILED, result.state)
-        assertTrue(planner.memoryStore.listAll().isEmpty())
-    }
-
-    @Test
-    fun `resume never executes an old plan automatically`() = runTest {
-        val planner = ComposableTaskPlanner(registry)
-        val old = planner.plan(planner.understand("Open Blinkit and order Maggi"))
-        val engine = TaskExecutionEngine(
-            planner,
-            ActionBroker(object : ToolExecutor {
-                override suspend fun execute(call: com.auroraos.assistant.model.ToolCall) = error("Resume must not execute")
-            }),
-            loadInterruptedPlan = { old },
-        )
-        val result = engine.execute("Continue the task I started earlier")
-        assertEquals(TaskState.WAITING_FOR_USER, result.state)
-        assertEquals(old.planId, result.plan?.planId)
-        assertTrue(result.message.contains("nothing resumed automatically"))
-    }
-
-    @Test
-    fun `sequential shopping retains mandatory review instead of completing`() = runTest {
-        val planner = ComposableTaskPlanner(registry)
-        val intent = planner.understand("Open Chrome and search for Maggi then open Blinkit and order Maggi")
-        assertTrue(intent.requiresUserReview)
-        val engine = TaskExecutionEngine(planner, ActionBroker(object : ToolExecutor {
-            override suspend fun execute(call: com.auroraos.assistant.model.ToolCall) = com.auroraos.assistant.model.ToolResult(
-                call.id, call.toolName, success = true, verified = true, message = "verified local step",
+    fun `approved grocery alias is persistent planner input not a hardcoded command`() =
+        runTest {
+            val planner = ComposableTaskPlanner(registry)
+            val broker =
+                ActionBroker(
+                    object : ToolExecutor {
+                        override suspend fun execute(call: com.auroraos.assistant.model.ToolCall) = error("No tool should run")
+                    },
+                )
+            val engine = TaskExecutionEngine(planner, broker)
+            val remembered = engine.execute("Whenever I say grocery shopping, use Blinkit")
+            assertEquals(TaskState.COMPLETED, remembered.state)
+            assertEquals(
+                "com.grofers.customerapp",
+                planner.memoryStore.get(MemoryCategory.APP_ALIAS, "grocery shopping")?.value,
             )
-        }))
-        val result = engine.execute(intent.rawCommand)
-        assertEquals(TaskState.WAITING_FOR_USER, result.state)
-        assertTrue(result.message.contains("No purchase or message"))
-    }
+            val shopping = planner.understand("order Maggi")
+            assertEquals("Blinkit", shopping.targetApp)
+            assertEquals("Maggi", shopping.targetEntity)
+        }
+
+    @Test
+    fun `approved product variant is applied without changing the base entity`() =
+        runTest {
+            val planner = ComposableTaskPlanner(registry)
+            val engine =
+                TaskExecutionEngine(
+                    planner,
+                    ActionBroker(
+                        object : ToolExecutor {
+                            override suspend fun execute(call: com.auroraos.assistant.model.ToolCall) = error("No tool should run")
+                        },
+                    ),
+                )
+            assertEquals(TaskState.COMPLETED, engine.execute("Remember my preferred Maggi variant is Masala").state)
+            val shopping = planner.understand("Open Blinkit and order Maggi")
+            assertEquals("Maggi", shopping.targetEntity)
+            assertEquals("Maggi Masala", shopping.parameters["product"])
+        }
+
+    @Test
+    fun `sensitive memory is refused even when explicitly requested`() =
+        runTest {
+            val planner = ComposableTaskPlanner(registry)
+            val engine =
+                TaskExecutionEngine(
+                    planner,
+                    ActionBroker(
+                        object : ToolExecutor {
+                            override suspend fun execute(call: com.auroraos.assistant.model.ToolCall) = error("No tool should run")
+                        },
+                    ),
+                )
+            val result = engine.execute("Remember that my password is correct horse battery staple")
+            assertEquals(TaskState.FAILED, result.state)
+            assertTrue(planner.memoryStore.listAll().isEmpty())
+        }
+
+    @Test
+    fun `resume never executes an old plan automatically`() =
+        runTest {
+            val planner = ComposableTaskPlanner(registry)
+            val old = planner.plan(planner.understand("Open Blinkit and order Maggi"))
+            val engine =
+                TaskExecutionEngine(
+                    planner,
+                    ActionBroker(
+                        object : ToolExecutor {
+                            override suspend fun execute(call: com.auroraos.assistant.model.ToolCall) = error("Resume must not execute")
+                        },
+                    ),
+                    loadInterruptedPlan = { old },
+                )
+            val result = engine.execute("Continue the task I started earlier")
+            assertEquals(TaskState.WAITING_FOR_USER, result.state)
+            assertEquals(old.planId, result.plan?.planId)
+            assertTrue(result.message.contains("nothing resumed automatically"))
+        }
+
+    @Test
+    fun `sequential shopping retains mandatory review instead of completing`() =
+        runTest {
+            val planner = ComposableTaskPlanner(registry)
+            val intent = planner.understand("Open Chrome and search for Maggi then open Blinkit and order Maggi")
+            assertTrue(intent.requiresUserReview)
+            val engine =
+                TaskExecutionEngine(
+                    planner,
+                    ActionBroker(
+                        object : ToolExecutor {
+                            override suspend fun execute(call: com.auroraos.assistant.model.ToolCall) =
+                                com.auroraos.assistant.model.ToolResult(
+                                    call.id,
+                                    call.toolName,
+                                    success = true,
+                                    verified = true,
+                                    message = "verified local step",
+                                )
+                        },
+                    ),
+                )
+            val result = engine.execute(intent.rawCommand)
+            assertEquals(TaskState.WAITING_FOR_USER, result.state)
+            assertTrue(result.message.contains("No purchase or message"))
+        }
 
     @Test
     fun `communication without an app asks instead of creating an invalid launch`() {
@@ -211,16 +247,28 @@ class IntelligentPlannerTest {
     }
 
     @Test
-    fun `shopping completion cannot be inferred from a successful launch`() = runTest {
-        val planner = ComposableTaskPlanner(registry)
-        val engine = TaskExecutionEngine(planner, ActionBroker(object : ToolExecutor {
-            override suspend fun execute(call: com.auroraos.assistant.model.ToolCall) = com.auroraos.assistant.model.ToolResult(
-                call.id, call.toolName, success = true, verified = true, message = "Launched",
-            )
-        }))
-        val result = engine.execute("Open Blinkit and order Maggi")
-        assertEquals(TaskState.WAITING_FOR_USER, result.state)
-        assertFalse(result.message.contains("order was placed"))
-        assertNull(result.plan?.steps?.single()?.failureReason)
-    }
+    fun `shopping completion cannot be inferred from a successful launch`() =
+        runTest {
+            val planner = ComposableTaskPlanner(registry)
+            val engine =
+                TaskExecutionEngine(
+                    planner,
+                    ActionBroker(
+                        object : ToolExecutor {
+                            override suspend fun execute(call: com.auroraos.assistant.model.ToolCall) =
+                                com.auroraos.assistant.model.ToolResult(
+                                    call.id,
+                                    call.toolName,
+                                    success = true,
+                                    verified = true,
+                                    message = "Launched",
+                                )
+                        },
+                    ),
+                )
+            val result = engine.execute("Open Blinkit and order Maggi")
+            assertEquals(TaskState.WAITING_FOR_USER, result.state)
+            assertFalse(result.message.contains("order was placed"))
+            assertNull(result.plan?.steps?.single()?.failureReason)
+        }
 }

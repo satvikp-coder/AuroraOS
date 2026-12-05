@@ -21,15 +21,16 @@ class ModelSerializationTest {
 
     @Test
     fun `structured app capabilities round trip without inventing workflows`() {
-        val app = AppCapability(
-            packageName = "com.example.shop",
-            label = "Shop",
-            isLaunchable = true,
-            launchActivity = "com.example.shop.MainActivity",
-            exportedActivities = setOf("com.example.shop.MainActivity"),
-            supportedSchemes = setOf("https"),
-            supportedMimeTypes = setOf("text/plain"),
-        )
+        val app =
+            AppCapability(
+                packageName = "com.example.shop",
+                label = "Shop",
+                isLaunchable = true,
+                launchActivity = "com.example.shop.MainActivity",
+                exportedActivities = setOf("com.example.shop.MainActivity"),
+                supportedSchemes = setOf("https"),
+                supportedMimeTypes = setOf("text/plain"),
+            )
         val restored = json.decodeFromString<AppCapability>(json.encodeToString(app))
         assertEquals(app, restored)
         assertTrue(restored.knownWorkflows.isEmpty())

@@ -14,20 +14,20 @@ enum class ModelState {
     READY,
     RUNTIME_UNAVAILABLE,
     SHED_LOW_MEMORY,
-    ERROR
+    ERROR,
 }
 
 data class ModelConfig(
     val modelPath: String,
     val contextTokens: Int = 1024,
-    val maxMemoryMb: Long = 1024L
+    val maxMemoryMb: Long = 1024L,
 )
 
 data class InferenceStats(
     val loadTimeMs: Long = 0L,
     val peakMemoryMb: Long = 0L,
     val tokensPerSec: Double = 0.0,
-    val firstTokenLatencyMs: Long = 0L
+    val firstTokenLatencyMs: Long = 0L,
 )
 
 interface LocalInferenceEngine {
@@ -35,10 +35,18 @@ interface LocalInferenceEngine {
     val stats: InferenceStats
     val isOfflineOnly: Boolean get() = true
     val isNeuralInference: Boolean get() = false
-    suspend fun loadModel(config: ModelConfig, availableRamMb: Long): Boolean
+
+    suspend fun loadModel(
+        config: ModelConfig,
+        availableRamMb: Long,
+    ): Boolean
+
     fun unloadModel()
+
     fun onMemoryPressure(availableRamMb: Long)
+
     fun streamResponse(prompt: String): Flow<String>
+
     suspend fun generatePlan(command: String): ActionPlan
 }
 
@@ -57,7 +65,10 @@ class Qwen3LocalBackend : LocalInferenceEngine {
         private set
     private var activeConfig: ModelConfig? = null
 
-    override suspend fun loadModel(config: ModelConfig, availableRamMb: Long): Boolean {
+    override suspend fun loadModel(
+        config: ModelConfig,
+        availableRamMb: Long,
+    ): Boolean {
         state = ModelState.LOADING
         val file = File(config.modelPath)
         if (!file.exists() || !file.isFile || file.length() < 1024L || !hasValidGgufHeader(file)) {
@@ -77,16 +88,17 @@ class Qwen3LocalBackend : LocalInferenceEngine {
         return false
     }
 
-    private fun hasValidGgufHeader(file: File): Boolean = try {
-        file.inputStream().buffered().use { input ->
-            val header = ByteArray(8)
-            if (input.read(header) != header.size) return@use false
-            header.copyOfRange(0, 4).decodeToString() == "GGUF" &&
-                (header[4].toInt() and 0xff) in 1..3 && header[5] == 0.toByte() && header[6] == 0.toByte() && header[7] == 0.toByte()
+    private fun hasValidGgufHeader(file: File): Boolean =
+        try {
+            file.inputStream().buffered().use { input ->
+                val header = ByteArray(8)
+                if (input.read(header) != header.size) return@use false
+                header.copyOfRange(0, 4).decodeToString() == "GGUF" &&
+                    (header[4].toInt() and 0xff) in 1..3 && header[5] == 0.toByte() && header[6] == 0.toByte() && header[7] == 0.toByte()
+            }
+        } catch (_: Exception) {
+            false
         }
-    } catch (_: Exception) {
-        false
-    }
 
     override fun unloadModel() {
         activeConfig = null
@@ -100,18 +112,19 @@ class Qwen3LocalBackend : LocalInferenceEngine {
         }
     }
 
-    override fun streamResponse(prompt: String): Flow<String> = flow {
-        val plan = generatePlan(prompt)
-        val summary = "Understood: ${plan.understoodIntent} (${plan.steps.size} step(s))."
-        for (word in summary.split(" ")) {
-            try {
-                delay(5L)
-            } catch (ce: CancellationException) {
-                throw ce
+    override fun streamResponse(prompt: String): Flow<String> =
+        flow {
+            val plan = generatePlan(prompt)
+            val summary = "Understood: ${plan.understoodIntent} (${plan.steps.size} step(s))."
+            for (word in summary.split(" ")) {
+                try {
+                    delay(5L)
+                } catch (ce: CancellationException) {
+                    throw ce
+                }
+                emit("$word ")
             }
-            emit("$word ")
         }
-    }
 
     override suspend fun generatePlan(command: String): ActionPlan {
         return TaskPlanner.planFromCommand(command)

@@ -8,7 +8,7 @@ import android.provider.Settings
 
 data class AssistantRoleStatus(
     val roleSupported: Boolean,
-    val isDefaultAssistant: Boolean
+    val isDefaultAssistant: Boolean,
 )
 
 object AssistantRoleHelper {
@@ -16,8 +16,9 @@ object AssistantRoleHelper {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             return AssistantRoleStatus(roleSupported = false, isDefaultAssistant = false)
         }
-        val rm = context.getSystemService(RoleManager::class.java)
-            ?: return AssistantRoleStatus(roleSupported = false, isDefaultAssistant = false)
+        val rm =
+            context.getSystemService(RoleManager::class.java)
+                ?: return AssistantRoleStatus(roleSupported = false, isDefaultAssistant = false)
         val avail = rm.isRoleAvailable(RoleManager.ROLE_ASSISTANT)
         val held = avail && rm.isRoleHeld(RoleManager.ROLE_ASSISTANT)
         return AssistantRoleStatus(roleSupported = avail, isDefaultAssistant = held)

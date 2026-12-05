@@ -28,7 +28,10 @@ class AppDiscoveryRegistry(
     }
 
     @Synchronized
-    fun registerAlias(alias: String, packageName: String) {
+    fun registerAlias(
+        alias: String,
+        packageName: String,
+    ) {
         val normalized = normalize(alias)
         if (normalized.isNotEmpty() && appsByPackage.containsKey(packageName)) {
             userAliases[normalized] = packageName
@@ -81,12 +84,13 @@ class AppDiscoveryRegistry(
         val trimmed = command.trim()
         if (trimmed.isEmpty()) return emptyList()
         val lower = trimmed.lowercase()
-        val candidates = buildList {
-            for ((alias, pkg) in userAliases) {
-                appsByPackage[pkg]?.let { add(alias to it) }
-            }
-            for (app in appsByPackage.values) add(normalize(app.label) to app)
-        }.distinctBy { it.first to it.second.packageName }
+        val candidates =
+            buildList {
+                for ((alias, pkg) in userAliases) {
+                    appsByPackage[pkg]?.let { add(alias to it) }
+                }
+                for (app in appsByPackage.values) add(normalize(app.label) to app)
+            }.distinctBy { it.first to it.second.packageName }
 
         val matches = mutableListOf<AppMatchResult>()
         for ((label, app) in candidates) {
@@ -95,21 +99,25 @@ class AppDiscoveryRegistry(
             for (match in regex.findAll(lower)) {
                 val prefix = trimmed.substring(0, match.range.first).trim()
                 val targetVerb = targetVerb(prefix, match.range.first == 0) ?: continue
-                val after = trimmed.substring(match.range.last + 1)
-                    .replace(Regex("""(?i)^\s*(?:and|then)\b\s*"""), "")
-                    .trim()
-                val leadingAction = when (targetVerb) {
-                    "search", "play", "message" -> targetVerb
-                    else -> ""
-                }
-                val remainder = listOf(leadingAction, after).filter { it.isNotEmpty() }
-                    .joinToString(" ").trim()
-                matches += AppMatchResult(
-                    app = app,
-                    matchedAlias = trimmed.substring(match.range),
-                    remainderCommand = remainder,
-                    startIndex = match.range.first,
-                )
+                val after =
+                    trimmed.substring(match.range.last + 1)
+                        .replace(Regex("""(?i)^\s*(?:and|then)\b\s*"""), "")
+                        .trim()
+                val leadingAction =
+                    when (targetVerb) {
+                        "search", "play", "message" -> targetVerb
+                        else -> ""
+                    }
+                val remainder =
+                    listOf(leadingAction, after).filter { it.isNotEmpty() }
+                        .joinToString(" ").trim()
+                matches +=
+                    AppMatchResult(
+                        app = app,
+                        matchedAlias = trimmed.substring(match.range),
+                        remainderCommand = remainder,
+                        startIndex = match.range.first,
+                    )
             }
         }
         return matches.sortedWith(compareBy<AppMatchResult> { it.startIndex }.thenByDescending { it.matchedAlias.length })
@@ -117,7 +125,10 @@ class AppDiscoveryRegistry(
 
     fun matchAppInCommand(command: String): AppMatchResult? = matchAppsInCommand(command).firstOrNull()
 
-    private fun targetVerb(prefix: String, atStart: Boolean): String? {
+    private fun targetVerb(
+        prefix: String,
+        atStart: Boolean,
+    ): String? {
         if (atStart) return "start"
         if (Regex("""(?i)(?:^|\s)(?:for|about|regarding|to)\s*$""").containsMatchIn(prefix)) return null
         return Regex("""(?i)(?:^|\s)(open|launch|start|use|using|search|play|message|from|in|on)\s*$""")

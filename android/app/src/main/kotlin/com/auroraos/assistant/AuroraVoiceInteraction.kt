@@ -24,31 +24,37 @@ class AuroraVoiceInteractionSession(context: Context) : VoiceInteractionSession(
         return LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 48, 48, 48)
-            addView(TextView(context).apply {
-                text = context.getString(R.string.assistant_session_title)
-                textSize = 20f
-            })
-            addView(Button(context).apply {
-                text = context.getString(R.string.assistant_talk)
-                contentDescription = context.getString(R.string.assistant_talk_desc)
-                setOnClickListener {
-                    startAssistantActivity(
-                        Intent(context, MainActivity::class.java)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                    finish()
-                }
-            })
-            addView(Button(context).apply {
-                text = context.getString(R.string.assistant_type)
-                setOnClickListener {
-                    startAssistantActivity(
-                        Intent(context, MainActivity::class.java)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                    finish()
-                }
-            })
+            addView(
+                TextView(context).apply {
+                    text = context.getString(R.string.assistant_session_title)
+                    textSize = 20f
+                },
+            )
+            addView(
+                Button(context).apply {
+                    text = context.getString(R.string.assistant_talk)
+                    contentDescription = context.getString(R.string.assistant_talk_desc)
+                    setOnClickListener {
+                        startAssistantActivity(
+                            Intent(context, MainActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                        finish()
+                    }
+                },
+            )
+            addView(
+                Button(context).apply {
+                    text = context.getString(R.string.assistant_type)
+                    setOnClickListener {
+                        startAssistantActivity(
+                            Intent(context, MainActivity::class.java)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                        finish()
+                    }
+                },
+            )
         }
     }
 

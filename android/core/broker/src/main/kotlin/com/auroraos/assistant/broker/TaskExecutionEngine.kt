@@ -51,17 +51,19 @@ class TaskExecutionEngine(
         }
 
         if (intent.goal == UserGoal.REMEMBER) {
-            val category = runCatching { MemoryCategory.valueOf(intent.parameters.getValue("category")) }.getOrElse {
-                history += TaskState.FAILED
-                return TaskExecutionResult(TaskState.FAILED, intent, "Unknown memory category.", stateHistory = history)
-            }
-            val entry = MemoryEntry(
-                id = UUID.randomUUID().toString(),
-                category = category,
-                key = intent.parameters.getValue("key"),
-                value = intent.parameters.getValue("value"),
-                userApproved = true,
-            )
+            val category =
+                runCatching { MemoryCategory.valueOf(intent.parameters.getValue("category")) }.getOrElse {
+                    history += TaskState.FAILED
+                    return TaskExecutionResult(TaskState.FAILED, intent, "Unknown memory category.", stateHistory = history)
+                }
+            val entry =
+                MemoryEntry(
+                    id = UUID.randomUUID().toString(),
+                    category = category,
+                    key = intent.parameters.getValue("key"),
+                    value = intent.parameters.getValue("value"),
+                    userApproved = true,
+                )
             val saved = planner.memoryStore.save(entry)
             if (saved && category == MemoryCategory.APP_ALIAS) {
                 planner.appRegistry.registerAlias(entry.key, entry.value)
@@ -81,7 +83,9 @@ class TaskExecutionEngine(
             return TaskExecutionResult(
                 TaskState.WAITING_FOR_USER,
                 intent,
-                previous?.let { "I found an earlier task for review: ${it.understoodIntent}. Verify its current app state before continuing; nothing resumed automatically." }
+                previous?.let {
+                    "I found an earlier task for review: ${it.understoodIntent}. Verify its current app state before continuing; nothing resumed automatically."
+                }
                     ?: "There is no saved interrupted task to resume.",
                 stateHistory = history,
                 plan = previous,
@@ -92,46 +96,62 @@ class TaskExecutionEngine(
         val initialPlan = planner.plan(intent)
         if (initialPlan.steps.isEmpty()) {
             history += TaskState.FAILED
-            return TaskExecutionResult(TaskState.FAILED, intent, "This request has no supported execution path yet.", stateHistory = history, plan = initialPlan)
+            return TaskExecutionResult(
+                TaskState.FAILED,
+                intent,
+                "This request has no supported execution path yet.",
+                stateHistory = history,
+                plan = initialPlan,
+            )
         }
         onUpdate(initialPlan)
 
-        val finalPlan = broker.executePlan(
-            initialPlan = initialPlan,
-            confirmStep = confirmStep,
-            onUpdate = onUpdate,
-            onStateChange = { state -> if (history.lastOrNull() != state) history += state },
-        )
+        val finalPlan =
+            broker.executePlan(
+                initialPlan = initialPlan,
+                confirmStep = confirmStep,
+                onUpdate = onUpdate,
+                onStateChange = { state -> if (history.lastOrNull() != state) history += state },
+            )
         val firstFailure = finalPlan.steps.firstOrNull { it.status == StepStatus.FAILED }
         val cancelled = finalPlan.isCancelled || finalPlan.steps.any { it.status == StepStatus.CANCELLED }
         val requiresReview = finalPlan.steps.any { it.status == StepStatus.HANDED_OFF || it.result?.requiresUserInteraction == true }
         val needsContinuation = intent.requiresUserReview || intent.goal in setOf(UserGoal.SHOPPING, UserGoal.COMMUNICATE)
-        val observed = if (needsContinuation && screenObserver?.isAccessibilityEnabled == true) {
-            screenObserver.currentScreen()?.takeIf { it.packageName == intent.targetAppPackage }
-        } else null
+        val observed =
+            if (needsContinuation && screenObserver?.isAccessibilityEnabled == true) {
+                screenObserver.currentScreen()?.takeIf { it.packageName == intent.targetAppPackage }
+            } else {
+                null
+            }
 
-        val terminal = when {
-            cancelled -> TaskState.CANCELLED
-            firstFailure != null -> TaskState.FAILED
-            needsContinuation || requiresReview -> TaskState.WAITING_FOR_USER
-            else -> TaskState.COMPLETED
-        }
+        val terminal =
+            when {
+                cancelled -> TaskState.CANCELLED
+                firstFailure != null -> TaskState.FAILED
+                needsContinuation || requiresReview -> TaskState.WAITING_FOR_USER
+                else -> TaskState.COMPLETED
+            }
         history += terminal
-        val message = when {
-            cancelled -> "Task cancelled. No remaining steps were executed."
-            firstFailure != null -> firstFailure.result?.message ?: firstFailure.failureReason ?: "A required step failed."
-            needsContinuation && screenObserver?.isAccessibilityEnabled != true && intent.requiredCapabilities.contains("screen_observation") -> {
-                "${intent.targetApp} was handed off. Enable Aurora Accessibility to inspect controls; you can continue manually. No purchase or message was completed."
+        val message =
+            when {
+                cancelled -> "Task cancelled. No remaining steps were executed."
+                firstFailure != null -> firstFailure.result?.message ?: firstFailure.failureReason ?: "A required step failed."
+                needsContinuation && screenObserver?.isAccessibilityEnabled != true && intent.requiredCapabilities.contains("screen_observation") -> {
+                    "${intent.targetApp} was handed off. Enable Aurora Accessibility to inspect controls; you can continue manually. No purchase or message was completed."
+                }
+                needsContinuation -> {
+                    val options =
+                        finalPlan.steps.lastOrNull { it.result?.data?.containsKey("options") == true }?.result?.data?.get(
+                            "options",
+                        )
+                    val suffix = options?.takeIf { it.isNotBlank() }?.let { " Visible options: $it" }.orEmpty()
+                    "I stopped for your selection and review. No purchase or message was sent.$suffix"
+                }
+                requiresReview ->
+                    finalPlan.steps.lastOrNull { it.result != null }?.result?.message
+                        ?: "The action was handed off. Review it in the target app; completion is not assumed."
+                else -> finalPlan.steps.lastOrNull()?.result?.message ?: "The verified requested action completed."
             }
-            needsContinuation -> {
-                val options = finalPlan.steps.lastOrNull { it.result?.data?.containsKey("options") == true }?.result?.data?.get("options")
-                val suffix = options?.takeIf { it.isNotBlank() }?.let { " Visible options: $it" }.orEmpty()
-                "I stopped for your selection and review. No purchase or message was sent.$suffix"
-            }
-            requiresReview -> finalPlan.steps.lastOrNull { it.result != null }?.result?.message
-                ?: "The action was handed off. Review it in the target app; completion is not assumed."
-            else -> finalPlan.steps.lastOrNull()?.result?.message ?: "The verified requested action completed."
-        }
         return TaskExecutionResult(terminal, intent, message, observed, history, finalPlan)
     }
 }

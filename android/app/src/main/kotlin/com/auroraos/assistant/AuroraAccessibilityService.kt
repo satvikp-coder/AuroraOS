@@ -59,7 +59,10 @@ class AuroraAccessibilityService : AccessibilityService(), ScreenObserver {
         var dialog = false
         var visited = 0
 
-        fun visit(node: AccessibilityNodeInfo, depth: Int) {
+        fun visit(
+            node: AccessibilityNodeInfo,
+            depth: Int,
+        ) {
             if (depth > 12 || visited >= 250 || node.isPassword) return
             visited++
             val text = node.text?.toString()
@@ -72,18 +75,19 @@ class AuroraAccessibilityService : AccessibilityService(), ScreenObserver {
                 listOfNotNull(text, description).forEach { if (it.isNotBlank()) texts += it }
                 if (node.isEditable) listOfNotNull(hint, text, description, resourceId).forEach { if (it.isNotBlank()) inputHints += it }
                 if (node.isSelected) listOfNotNull(text, description).forEach { if (it.isNotBlank()) selected += it }
-                controls += ScreenControl(
-                    text = text?.take(240),
-                    contentDescription = description?.take(240),
-                    hint = hint?.take(240),
-                    resourceId = resourceId?.take(256),
-                    className = className?.take(128),
-                    isClickable = node.isClickable,
-                    isEditable = node.isEditable,
-                    isEnabled = node.isEnabled,
-                    isVisible = true,
-                    isSelected = node.isSelected,
-                )
+                controls +=
+                    ScreenControl(
+                        text = text?.take(240),
+                        contentDescription = description?.take(240),
+                        hint = hint?.take(240),
+                        resourceId = resourceId?.take(256),
+                        className = className?.take(128),
+                        isClickable = node.isClickable,
+                        isEditable = node.isEditable,
+                        isEnabled = node.isEnabled,
+                        isVisible = true,
+                        isSelected = node.isSelected,
+                    )
             }
             for (index in 0 until node.childCount) {
                 val child = node.getChild(index) ?: continue
@@ -92,40 +96,66 @@ class AuroraAccessibilityService : AccessibilityService(), ScreenObserver {
         }
         visit(root, 0)
         val isConversation = packageName in CONVERSATION_PACKAGES
-        val scopedControls = if (isConversation) {
-            controls.filter { control ->
-                val semanticId = control.resourceId?.contains("search|contact|name|title|send|attach|camera|call|back", true) == true
-                control.isEditable || semanticId || control.contentDescription != null
+        val scopedControls =
+            if (isConversation) {
+                controls.filter { control ->
+                    val semanticId = control.resourceId?.contains("search|contact|name|title|send|attach|camera|call|back", true) == true
+                    control.isEditable || semanticId || control.contentDescription != null
+                }
+            } else {
+                controls
             }
-        } else controls
-        val scopedTexts = if (isConversation) {
-            scopedControls.flatMap { listOfNotNull(it.text, it.contentDescription) }
-        } else texts
+        val scopedTexts =
+            if (isConversation) {
+                scopedControls.flatMap { listOfNotNull(it.text, it.contentDescription) }
+            } else {
+                texts
+            }
         val sanitizedTexts = ScreenTextSanitizer.sanitize(scopedTexts)
-        val sanitizedControls = scopedControls.filter { control ->
-            listOfNotNull(control.text, control.contentDescription).none { candidate ->
-                ScreenTextSanitizer.sanitize(listOf(candidate)).isEmpty()
+        val sanitizedControls =
+            scopedControls.filter { control ->
+                listOfNotNull(control.text, control.contentDescription).none { candidate ->
+                    ScreenTextSanitizer.sanitize(listOf(candidate)).isEmpty()
+                }
+            }.take(100)
+        val appLabel =
+            try {
+                packageManager.getApplicationLabel(packageManager.getApplicationInfo(packageName, 0)).toString()
+            } catch (_: Exception) {
+                packageName
             }
-        }.take(100)
-        val appLabel = try {
-            packageManager.getApplicationLabel(packageManager.getApplicationInfo(packageName, 0)).toString()
-        } catch (_: Exception) {
-            packageName
-        }
         return ScreenContext(
             packageName = packageName,
             appLabel = appLabel,
             activityName = lastActivityName,
             visibleTexts = sanitizedTexts,
-            clickableLabels = ScreenTextSanitizer.sanitize(
-                sanitizedControls.filter { it.isClickable }.flatMap { listOfNotNull(it.text, it.contentDescription) }
-            ),
-            inputFieldHints = ScreenTextSanitizer.sanitize(
-                if (isConversation) sanitizedControls.filter { it.isEditable }.flatMap { listOfNotNull(it.contentDescription, it.resourceId) } else inputHints
-            ),
-            selectedItems = ScreenTextSanitizer.sanitize(
-                if (isConversation) sanitizedControls.filter { it.isSelected }.flatMap { listOfNotNull(it.text, it.contentDescription) } else selected
-            ),
+            clickableLabels =
+                ScreenTextSanitizer.sanitize(
+                    sanitizedControls.filter { it.isClickable }.flatMap { listOfNotNull(it.text, it.contentDescription) },
+                ),
+            inputFieldHints =
+                ScreenTextSanitizer.sanitize(
+                    if (isConversation) {
+                        sanitizedControls.filter {
+                            it.isEditable
+                        }.flatMap { listOfNotNull(it.contentDescription, it.resourceId) }
+                    } else {
+                        inputHints
+                    },
+                ),
+            selectedItems =
+                ScreenTextSanitizer.sanitize(
+                    if (isConversation) {
+                        sanitizedControls.filter { it.isSelected }.flatMap {
+                            listOfNotNull(
+                                it.text,
+                                it.contentDescription,
+                            )
+                        }
+                    } else {
+                        selected
+                    },
+                ),
             navigationState = "window_$windowGeneration",
             hasDialog = dialog,
             controls = sanitizedControls,
@@ -133,7 +163,12 @@ class AuroraAccessibilityService : AccessibilityService(), ScreenObserver {
     }
 
     override fun clickByLabel(label: String): Boolean = performScopedAction("click", label, null).accepted
-    override fun inputText(hintOrLabel: String, text: String): Boolean = performScopedAction("set_text", hintOrLabel, text).accepted
+
+    override fun inputText(
+        hintOrLabel: String,
+        text: String,
+    ): Boolean = performScopedAction("set_text", hintOrLabel, text).accepted
+
     override fun scrollForward(): Boolean {
         val root = rootInActiveWindow ?: return false
         return findScrollable(root)?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) == true
@@ -156,28 +191,45 @@ class AuroraAccessibilityService : AccessibilityService(), ScreenObserver {
         if (actionType.equals("click", true) && AccessibilitySafetyPolicy.isAlwaysBlocked(target)) {
             return AccessibilityDispatch(false, "Payment, purchase and credential controls are blocked.")
         }
-        val node = findNodeByTextOrDesc(root, target, editableOnly = actionType.equals("set_text", true))
-            ?: return AccessibilityDispatch(false, "No single unambiguous visible semantic control matched '$target'. Reinspect the screen.")
-        val actionableNode = if (actionType.equals("click", true)) {
-            actionableAncestor(node) ?: return AccessibilityDispatch(false, "The matched control is not currently clickable.")
-        } else node
+        val node =
+            findNodeByTextOrDesc(root, target, editableOnly = actionType.equals("set_text", true))
+                ?: return AccessibilityDispatch(false, "No single unambiguous visible semantic control matched '$target'. Reinspect the screen.")
+        val actionableNode =
+            if (actionType.equals("click", true)) {
+                actionableAncestor(node) ?: return AccessibilityDispatch(false, "The matched control is not currently clickable.")
+            } else {
+                node
+            }
         val actualSemantics = semantics(actionableNode) + " " + semantics(node)
         AccessibilitySafetyPolicy.resolvedControlError(target, actualSemantics)?.let {
             return AccessibilityDispatch(false, it)
         }
         return when (actionType.lowercase()) {
-            "click" -> AccessibilityDispatch(
-                actionableNode.performAction(AccessibilityNodeInfo.ACTION_CLICK),
-                "Click dispatch requested; its semantic postcondition must be reinspected.",
-                actionableNode.viewIdResourceName,
-                actualSemantics,
-            )
+            "click" ->
+                AccessibilityDispatch(
+                    actionableNode.performAction(AccessibilityNodeInfo.ACTION_CLICK),
+                    "Click dispatch requested; its semantic postcondition must be reinspected.",
+                    actionableNode.viewIdResourceName,
+                    actualSemantics,
+                )
             "set_text" -> {
-                if (node.isPassword || !node.isEditable || !node.isEnabled) return AccessibilityDispatch(false, "Password, read-only and disabled fields are never edited.")
-                if (!SensitiveMemoryGuard.isAllowed("$target $actualSemantics", text.orEmpty())) return AccessibilityDispatch(false, "Sensitive input is blocked by the resolved field semantics.")
-                val args = Bundle().apply {
-                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text.orEmpty())
+                if (node.isPassword || !node.isEditable || !node.isEnabled) {
+                    return AccessibilityDispatch(
+                        false,
+                        "Password, read-only and disabled fields are never edited.",
+                    )
                 }
+                if (!SensitiveMemoryGuard.isAllowed(
+                        "$target $actualSemantics",
+                        text.orEmpty(),
+                    )
+                ) {
+                    return AccessibilityDispatch(false, "Sensitive input is blocked by the resolved field semantics.")
+                }
+                val args =
+                    Bundle().apply {
+                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text.orEmpty())
+                    }
                 AccessibilityDispatch(
                     node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args),
                     "Text dispatch requested; the same field must be reinspected.",
@@ -195,18 +247,24 @@ class AuroraAccessibilityService : AccessibilityService(), ScreenObserver {
         editableOnly: Boolean,
     ): AccessibilityNodeInfo? {
         val nodes = mutableListOf<AccessibilityNodeInfo>()
-        fun collect(node: AccessibilityNodeInfo, depth: Int) {
+
+        fun collect(
+            node: AccessibilityNodeInfo,
+            depth: Int,
+        ) {
             if (depth > 12 || nodes.size >= 250) return
             if (node.isVisibleToUser && node.isEnabled && (!editableOnly || node.isEditable)) nodes += node
             for (index in 0 until node.childCount) node.getChild(index)?.let { collect(it, depth + 1) }
         }
         collect(root, 0)
-        fun candidates(node: AccessibilityNodeInfo): List<String> = listOfNotNull(
-            node.viewIdResourceName,
-            node.text?.toString(),
-            node.contentDescription?.toString(),
-            node.hintText?.toString(),
-        )
+
+        fun candidates(node: AccessibilityNodeInfo): List<String> =
+            listOfNotNull(
+                node.viewIdResourceName,
+                node.text?.toString(),
+                node.contentDescription?.toString(),
+                node.hintText?.toString(),
+            )
         val exact = nodes.filter { node -> candidates(node).any { it.equals(target, true) } }
         if (exact.size == 1) return exact.single()
         if (exact.size > 1) return null
@@ -214,20 +272,22 @@ class AuroraAccessibilityService : AccessibilityService(), ScreenObserver {
         if (partial.size == 1) return partial.single()
         if (partial.size > 1) return null
         if (target.equals("search", true)) {
-            val search = nodes.filter { node ->
-                candidates(node).any { value -> SEARCH_SYNONYMS.any { synonym -> value.contains(synonym, true) } }
-            }
+            val search =
+                nodes.filter { node ->
+                    candidates(node).any { value -> SEARCH_SYNONYMS.any { synonym -> value.contains(synonym, true) } }
+                }
             return search.singleOrNull()
         }
         return null
     }
 
-    private fun semantics(node: AccessibilityNodeInfo): String = listOfNotNull(
-        node.viewIdResourceName,
-        node.text?.toString(),
-        node.contentDescription?.toString(),
-        node.hintText?.toString(),
-    ).joinToString(" ")
+    private fun semantics(node: AccessibilityNodeInfo): String =
+        listOfNotNull(
+            node.viewIdResourceName,
+            node.text?.toString(),
+            node.contentDescription?.toString(),
+            node.hintText?.toString(),
+        ).joinToString(" ")
 
     private fun actionableAncestor(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         var current: AccessibilityNodeInfo? = node
@@ -247,12 +307,19 @@ class AuroraAccessibilityService : AccessibilityService(), ScreenObserver {
         return null
     }
 
-    private fun isSecureContext(packageName: String, root: AccessibilityNodeInfo): Boolean {
+    private fun isSecureContext(
+        packageName: String,
+        root: AccessibilityNodeInfo,
+    ): Boolean {
         val keyguard = getSystemService(KeyguardManager::class.java)
         if (keyguard?.isKeyguardLocked == true) return true
         if (packageName == "com.android.systemui" || packageName.contains("permissioncontroller") || packageName.contains("packageinstaller")) return true
         val texts = mutableListOf<String>()
-        fun collect(node: AccessibilityNodeInfo, depth: Int) {
+
+        fun collect(
+            node: AccessibilityNodeInfo,
+            depth: Int,
+        ) {
             if (depth > 6 || texts.size >= 50) return
             node.text?.toString()?.let(texts::add)
             for (index in 0 until node.childCount) node.getChild(index)?.let { collect(it, depth + 1) }
@@ -264,15 +331,16 @@ class AuroraAccessibilityService : AccessibilityService(), ScreenObserver {
 
     companion object {
         private val SEARCH_SYNONYMS = listOf("search", "find", "query", "खोज", "खोजें")
-        private val CONVERSATION_PACKAGES = setOf(
-            "com.whatsapp",
-            "com.whatsapp.w4b",
-            "com.google.android.apps.messaging",
-            "com.samsung.android.messaging",
-            "com.android.messaging",
-            "org.telegram.messenger",
-            "com.facebook.orca",
-        )
+        private val CONVERSATION_PACKAGES =
+            setOf(
+                "com.whatsapp",
+                "com.whatsapp.w4b",
+                "com.google.android.apps.messaging",
+                "com.samsung.android.messaging",
+                "com.android.messaging",
+                "org.telegram.messenger",
+                "com.facebook.orca",
+            )
 
         @Volatile
         var instance: AuroraAccessibilityService? = null
