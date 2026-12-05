@@ -1,116 +1,143 @@
 package com.auroraos.assistant
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.Settings
+import com.auroraos.assistant.broker.AppDiscoveryRegistry
 import com.auroraos.assistant.broker.ToolExecutor
+import com.auroraos.assistant.model.ExecutionOutcome
+import com.auroraos.assistant.model.ScreenContext
 import com.auroraos.assistant.model.ToolCall
 import com.auroraos.assistant.model.ToolResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.net.URLEncoder
 
-class AndroidToolExecutor(private val context: Context) : ToolExecutor {
-    override suspend fun execute(call: ToolCall): ToolResult {
-        return when (call.toolName) {
+class AndroidToolExecutor(
+    private val context: Context,
+    private val appRegistry: AppDiscoveryRegistry,
+) : ToolExecutor {
+    override suspend fun execute(call: ToolCall): ToolResult = withContext(Dispatchers.Main.immediate) {
+        when (call.toolName) {
             "find_apps" -> findApps(call)
             "open_app" -> openApp(call)
             "open_url" -> openUrl(call)
             "web_search" -> webSearch(call)
             "youtube_open" -> youtubeOpen(call)
+            "media_search" -> mediaSearch(call)
             "draft_email" -> draftEmail(call)
             "create_timer" -> createTimer(call)
             "open_settings" -> openSettings(call)
             "open_maps" -> openMaps(call)
-            "read_authorized_file" -> readAuthorizedFile(call)
+            "await_foreground" -> awaitForeground(call)
+            "observe_screen" -> observeScreen(call)
+            "screen_click" -> screenClick(call)
+            "screen_input" -> screenInput(call)
             "accessibility_action" -> accessibilityAction(call)
-            else -> ToolResult(call.id, call.toolName, success = false, verified = false, message = "Unsupported tool: ${call.toolName}")
+            else -> fail(call, "Unsupported tool: ${call.toolName}")
         }
     }
 
     private fun findApps(call: ToolCall): ToolResult {
-        val q = call.arguments["query"]?.lowercase()?.trim().orEmpty()
-        val pm = context.packageManager
-        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps = pm.queryIntentActivities(mainIntent, 0)
-            .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
-            .filter { (label, pkg) -> q.isEmpty() || label.lowercase().contains(q) || pkg.lowercase().contains(q) }
-            .take(10)
-        val summary = if (apps.isEmpty()) "No matching launchable apps found." else apps.joinToString { "${it.first} (${it.second})" }
-        return ToolResult(call.id, call.toolName, success = true, verified = true, message = summary)
+        val query = call.arguments["query"]?.lowercase()?.trim().orEmpty()
+        val apps = appRegistry.allApps().filter {
+            query.isEmpty() || it.label.lowercase().contains(query) || it.packageName.lowercase().contains(query)
+        }.take(10)
+        return ToolResult(
+            call.id,
+            call.toolName,
+            success = true,
+            verified = true,
+            message = if (apps.isEmpty()) "No matching launchable apps found." else apps.joinToString { "${it.label} (${it.packageName})" },
+        )
     }
 
-    private fun openApp(call: ToolCall): ToolResult {
-        val target = call.arguments["app_name"]?.trim().orEmpty()
-        val pm = context.packageManager
-        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val match = pm.queryIntentActivities(mainIntent, 0).firstOrNull {
-            val label = it.loadLabel(pm).toString()
-            label.equals(target, ignoreCase = true) ||
-                label.contains(target, ignoreCase = true) ||
-                it.activityInfo.packageName.equals(target, ignoreCase = true)
-        } ?: return ToolResult(call.id, call.toolName, success = false, verified = false, message = "Application '$target' is not installed.")
-
-        val launch = pm.getLaunchIntentForPackage(match.activityInfo.packageName)
+    private suspend fun openApp(call: ToolCall): ToolResult {
+        val target = call.arguments["package_name"]?.takeIf { it.isNotBlank() }
+            ?: call.arguments["app_name"]?.trim().orEmpty()
+        val app = appRegistry.findByPackage(target) ?: appRegistry.findByName(target)
+            ?: return fail(call, "Application '$target' is not installed or not visible to Aurora.")
+        val launch = context.packageManager.getLaunchIntentForPackage(app.packageName)
             ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            ?: return ToolResult(call.id, call.toolName, success = false, verified = false, message = "Cannot create launch intent for '$target'.")
-
-        return startVerified(call, launch, "Launched ${match.loadLabel(pm)}")
+            ?: return fail(call, "Cannot create a launch intent for '${app.label}'.")
+        val dispatched = startVerified(call, launch, "Launch dispatched for ${app.label}; foreground verification follows.")
+        if (!dispatched.success) return dispatched
+        val observed = waitForForeground(app.packageName, 1_800L)
+        return if (observed != null) {
+            AndroidAppDiscovery.markInteractionSuccess(appRegistry, app.packageName)
+            ToolResult(call.id, call.toolName, true, true, "${app.label} is visible in the foreground.")
+        } else {
+            ToolResult(
+                call.id,
+                call.toolName,
+                success = true,
+                verified = true,
+                message = "${app.label} launch was dispatched, but its foreground state was not observed. Review it manually.",
+                requiresUserInteraction = true,
+                outcome = ExecutionOutcome.HANDED_OFF,
+            )
+        }
     }
 
     private fun openUrl(call: ToolCall): ToolResult {
         val url = call.arguments["url"] ?: return fail(call, "Missing url")
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (call.arguments["browser"]?.equals("Chrome", ignoreCase = true) == true) {
-            intent.setPackage("com.android.chrome")
-        }
-        return startVerified(call, intent, "Opened URL: $url")
+        call.arguments["browser"]?.takeIf { it.equals("Chrome", true) }?.let { intent.setPackage("com.android.chrome") }
+        return startVerified(call, intent, "URL handed off to a browser; page loading is not assumed.")
     }
 
     private fun webSearch(call: ToolCall): ToolResult {
-        val q = call.arguments["query"] ?: return fail(call, "Missing query")
-        val encoded = URLEncoder.encode(q, "UTF-8")
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$encoded"))
+        val query = call.arguments["query"] ?: return fail(call, "Missing query")
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=${encode(query)}"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return startVerified(call, intent, "Opened web search for '$q'")
+        call.arguments["browser"]?.takeIf { it.isNotBlank() }?.let { browser ->
+            appRegistry.findByName(browser)?.packageName?.let(intent::setPackage)
+        }
+        return startVerified(call, intent, "Web search for '$query' was handed off; results were not inferred.")
     }
 
     private fun youtubeOpen(call: ToolCall): ToolResult {
         val url = call.arguments["url"]
         val query = call.arguments["query"]
-        val uri = if (!url.isNullOrBlank()) {
-            Uri.parse(url)
-        } else {
-            val encoded = URLEncoder.encode(query ?: "", "UTF-8")
-            Uri.parse("https://www.youtube.com/results?search_query=$encoded")
-        }
+        val uri = if (!url.isNullOrBlank()) Uri.parse(url) else Uri.parse("https://www.youtube.com/results?search_query=${encode(query.orEmpty())}")
         val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return startVerified(call, intent, if (!url.isNullOrBlank()) "Opened YouTube URL" else "Opened YouTube search for '$query'")
+        if (appRegistry.findByPackage("com.google.android.youtube") != null) intent.setPackage("com.google.android.youtube")
+        val message = if (!url.isNullOrBlank()) "YouTube URL handed off; playback is not assumed." else "YouTube search for '$query' handed off; results and playback are not assumed."
+        return startVerified(call, intent, message)
+    }
+
+    private fun mediaSearch(call: ToolCall): ToolResult {
+        val query = call.arguments["query"].orEmpty()
+        val installed = appRegistry.findByPackage("com.spotify.music") != null
+        val uri = if (installed) Uri.parse("spotify:search:${Uri.encode(query)}") else Uri.parse("https://open.spotify.com/search/${Uri.encode(query)}")
+        val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (installed) intent.setPackage("com.spotify.music")
+        return startVerified(call, intent, "Spotify search for '$query' handed off; playlist matching and playback are not assumed.")
     }
 
     private fun draftEmail(call: ToolCall): ToolResult {
-        val to = call.arguments["to"].orEmpty()
-        val subject = call.arguments["subject"].orEmpty()
-        val body = call.arguments["body"].orEmpty()
         val intent = Intent(Intent.ACTION_SENDTO).apply {
-            data = Uri.parse("mailto:${Uri.encode(to)}")
-            putExtra(Intent.EXTRA_SUBJECT, subject)
-            putExtra(Intent.EXTRA_TEXT, body)
+            data = Uri.parse("mailto:${Uri.encode(call.arguments["to"].orEmpty())}")
+            putExtra(Intent.EXTRA_SUBJECT, call.arguments["subject"].orEmpty())
+            putExtra(Intent.EXTRA_TEXT, call.arguments["body"].orEmpty())
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return startVerified(call, intent, "Opened email compose draft (review and send manually).", requiresUser = true)
+        return startVerified(call, intent, "Email compose handed off for review. Aurora did not send it.", requiresUser = true)
     }
 
     private fun createTimer(call: ToolCall): ToolResult {
-        val sec = call.arguments["seconds"]?.toIntOrNull() ?: return fail(call, "Invalid seconds")
-        val label = call.arguments["label"] ?: "Aurora Timer"
+        val seconds = call.arguments["seconds"]?.toIntOrNull() ?: return fail(call, "Invalid seconds")
         val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
-            putExtra(AlarmClock.EXTRA_LENGTH, sec)
-            putExtra(AlarmClock.EXTRA_MESSAGE, label)
+            putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+            putExtra(AlarmClock.EXTRA_MESSAGE, call.arguments["label"] ?: "Aurora Timer")
             putExtra(AlarmClock.EXTRA_SKIP_UI, false)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return startVerified(call, intent, "Timer ($sec s) handed off to Clock app.")
+        return startVerified(call, intent, "Timer handed off to Clock for review; creation is not assumed.", requiresUser = true)
     }
 
     private fun openSettings(call: ToolCall): ToolResult {
@@ -120,60 +147,158 @@ class AndroidToolExecutor(private val context: Context) : ToolExecutor {
             "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
             else -> Settings.ACTION_SETTINGS
         }
-        val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return startVerified(call, intent, "Opened Android $section settings.", requiresUser = true)
+        return startVerified(call, Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), "Android $section settings handed off.", requiresUser = true)
     }
 
     private fun openMaps(call: ToolCall): ToolResult {
-        val q = call.arguments["query"] ?: return fail(call, "Missing query")
-        val uri = Uri.parse("geo:0,0?q=${Uri.encode(q)}")
-        val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return startVerified(call, intent, "Handed off '$q' to Maps.", requiresUser = true)
+        val query = call.arguments["query"] ?: return fail(call, "Missing query")
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(query)}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return startVerified(call, intent, "Maps query for '$query' handed off; routes and arrival are not assumed.", requiresUser = true)
     }
 
-    private fun readAuthorizedFile(call: ToolCall): ToolResult {
-        val uriStr = call.arguments["uri"] ?: return fail(call, "Missing uri")
-        val text = context.contentResolver.openInputStream(Uri.parse(uriStr))?.bufferedReader()?.use {
-            it.readText().take(2048)
-        } ?: return fail(call, "Could not read authorized document")
-        return ToolResult(call.id, call.toolName, success = true, verified = true, message = "Read ${text.length} chars", data = mapOf("preview" to text))
+    private suspend fun awaitForeground(call: ToolCall): ToolResult {
+        val packageName = call.arguments["package_name"].orEmpty()
+        val screen = waitForForeground(packageName, 4_000L)
+        return if (screen != null) {
+            ToolResult(call.id, call.toolName, true, true, "Foreground package verified as $packageName.")
+        } else fail(call, "Foreground package was not observed as $packageName. It may be loading, changed, blocked, or Accessibility may be disabled.", retryable = true)
     }
 
-    private fun accessibilityAction(call: ToolCall): ToolResult {
-        val svc = AuroraAccessibilityService.instance
-            ?: return fail(call, "Accessibility automation service is not active.")
-        val ok = svc.performScopedAction(
-            actionType = call.arguments["action_type"].orEmpty(),
-            target = call.arguments["target"].orEmpty(),
-            text = call.arguments["text"]
+    private fun observeScreen(call: ToolCall): ToolResult {
+        val packageName = call.arguments["package_name"].orEmpty()
+        val service = AuroraAccessibilityService.instance ?: return fail(call, "Accessibility observation is disabled; no screen content was read.")
+        val screen = service.currentScreen() ?: return fail(call, "No safe current screen snapshot is available.", retryable = true)
+        if (screen.packageName != packageName) return fail(call, "Screen changed to ${screen.packageName}; expected $packageName.", retryable = true)
+        return observedResult(call, screen, "Observed ${screen.visibleTexts.size} text item(s) and ${screen.controls.size} control(s) in $packageName.")
+    }
+
+    private suspend fun screenClick(call: ToolCall): ToolResult {
+        val packageName = call.arguments["package_name"].orEmpty()
+        val target = call.arguments["target"].orEmpty()
+        val service = AuroraAccessibilityService.instance ?: return fail(call, "Accessibility automation is disabled.")
+        val before = service.currentScreen() ?: return fail(call, "No safe current screen snapshot is available.")
+        if (before.packageName != packageName) return fail(call, "Foreground package changed before click; action cancelled.")
+        val dispatch = service.performScopedAction("click", target, null, packageName)
+        if (!dispatch.accepted) return fail(call, dispatch.message)
+        val after = waitForChange(packageName, fingerprint(before), 2_000L)
+        return if (after != null) {
+            AndroidAppDiscovery.markInteractionSuccess(appRegistry, packageName)
+            observedResult(call, after, "Click on '$target' was followed by a fresh observed screen change.")
+        } else fail(call, "Click was dispatched but no observable screen change followed. The action is not marked verified.", retryable = true)
+    }
+
+    private suspend fun screenInput(call: ToolCall): ToolResult {
+        val packageName = call.arguments["package_name"].orEmpty()
+        val target = call.arguments["target"].orEmpty()
+        val text = call.arguments["text"].orEmpty()
+        val service = AuroraAccessibilityService.instance ?: return fail(call, "Accessibility automation is disabled.")
+        val before = service.currentScreen() ?: return fail(call, "No safe current screen snapshot is available.")
+        if (before.packageName != packageName) return fail(call, "Foreground package changed before text input; action cancelled.")
+        val dispatch = service.performScopedAction("set_text", target, text, packageName)
+        if (!dispatch.accepted) return fail(call, dispatch.message)
+        val after = waitForText(packageName, text, 2_000L)
+        return if (after != null) {
+            AndroidAppDiscovery.markInteractionSuccess(appRegistry, packageName)
+            observedResult(call, after, "The query was verified in an observed editable field; result relevance is not assumed.")
+        } else fail(call, "Text input was dispatched but the field contents could not be verified.", retryable = true)
+    }
+
+    private suspend fun accessibilityAction(call: ToolCall): ToolResult {
+        val service = AuroraAccessibilityService.instance ?: return fail(call, "Accessibility automation service is not active.")
+        val packageName = call.arguments["package_name"] ?: service.currentScreen()?.packageName ?: return fail(call, "No safe foreground package to scope the action.")
+        val before = service.currentScreen() ?: return fail(call, "No safe current screen snapshot is available.")
+        val dispatch = service.performScopedAction(
+            call.arguments["action_type"].orEmpty(),
+            call.arguments["target"].orEmpty(),
+            call.arguments["text"],
+            packageName,
         )
-        return if (ok) {
-            ToolResult(call.id, call.toolName, success = true, verified = true, message = "Accessibility action completed.")
-        } else {
-            fail(call, "Target control not found or action blocked by safety policy.")
-        }
+        if (!dispatch.accepted) return fail(call, dispatch.message)
+        val changed = waitForChange(packageName, fingerprint(before), 2_000L)
+        return if (changed != null) observedResult(call, changed, "Accessibility action was followed by an observed screen change.")
+        else fail(call, "Action dispatch was accepted but its outcome could not be verified.", retryable = true)
     }
 
-    private fun startVerified(call: ToolCall, intent: Intent, okMsg: String, requiresUser: Boolean = false): ToolResult {
-        return try {
-            if (intent.resolveActivity(context.packageManager) == null) {
-                intent.setPackage(null)
-            }
+    private suspend fun waitForForeground(packageName: String, timeoutMs: Long): ScreenContext? {
+        val service = AuroraAccessibilityService.instance ?: return null
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val screen = service.currentScreen()
+            if (screen?.packageName == packageName) return screen
+            delay(100L)
+        }
+        return null
+    }
+
+    private suspend fun waitForChange(packageName: String, before: String, timeoutMs: Long): ScreenContext? {
+        val service = AuroraAccessibilityService.instance ?: return null
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            delay(100L)
+            val screen = service.currentScreen()
+            if (screen?.packageName == packageName && fingerprint(screen) != before) return screen
+        }
+        return null
+    }
+
+    private suspend fun waitForText(packageName: String, text: String, timeoutMs: Long): ScreenContext? {
+        val service = AuroraAccessibilityService.instance ?: return null
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            delay(100L)
+            val screen = service.currentScreen()
+            if (screen?.packageName == packageName && screen.controls.any { it.isEditable && it.text == text }) return screen
+        }
+        return null
+    }
+
+    private fun fingerprint(screen: ScreenContext): String = listOf(
+        screen.packageName,
+        screen.visibleTexts,
+        screen.clickableLabels,
+        screen.inputFieldHints,
+        screen.selectedItems,
+        screen.hasDialog,
+        screen.controls,
+        screen.navigationState,
+    ).joinToString("|")
+
+    private fun observedResult(call: ToolCall, screen: ScreenContext, message: String): ToolResult = ToolResult(
+        call.id,
+        call.toolName,
+        success = true,
+        verified = true,
+        message = message,
+        data = mapOf(
+            "package_name" to screen.packageName,
+            "observed_at" to screen.observationTimestampMs.toString(),
+            "options" to screen.visibleTexts.take(12).joinToString(" | "),
+        ),
+    )
+
+    private fun startVerified(call: ToolCall, intent: Intent, okMsg: String, requiresUser: Boolean = false): ToolResult = try {
+        if (intent.resolveActivity(context.packageManager) == null) {
+            fail(call, "No permitted installed activity can handle this intent.")
+        } else {
             context.startActivity(intent)
             ToolResult(
-                callId = call.id,
-                toolName = call.toolName,
+                call.id,
+                call.toolName,
                 success = true,
                 verified = true,
                 message = okMsg,
                 requiresUserInteraction = requiresUser,
-                outcome = com.auroraos.assistant.model.ExecutionOutcome.HANDED_OFF
+                outcome = ExecutionOutcome.HANDED_OFF,
             )
-        } catch (t: Throwable) {
-            fail(call, "Failed to launch target: ${t.message ?: "no handler"}")
         }
+    } catch (e: ActivityNotFoundException) {
+        fail(call, "No activity accepted the intent: ${e.message ?: "not found"}")
+    } catch (e: SecurityException) {
+        fail(call, "Android denied the intent: ${e.message ?: "permission denied"}")
     }
 
-    private fun fail(call: ToolCall, msg: String) =
-        ToolResult(call.id, call.toolName, success = false, verified = false, message = msg)
+    private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
+    private fun fail(call: ToolCall, message: String, retryable: Boolean = false) = ToolResult(
+        call.id, call.toolName, success = false, verified = false, message = message, retryable = retryable,
+    )
 }

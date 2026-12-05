@@ -6,10 +6,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -26,16 +26,21 @@ enum class AuroraTab { ASSISTANT, HISTORY, SETTINGS }
 fun AuroraAssistantApp(
     messages: List<ChatMessage>,
     history: List<TaskHistoryEntry>,
+    memories: List<MemoryEntry>,
     settings: AssistantSettings,
     pendingConfirmation: PlannedStep?,
     micListening: Boolean,
     isExecuting: Boolean,
+    appCount: Int,
+    accessibilityEnabled: Boolean,
     onSendCommand: (String) -> Unit,
     onToggleVoice: () -> Unit,
     onCancelExecution: () -> Unit,
     onConfirmStep: (Boolean) -> Unit,
     onUpdateSettings: (AssistantSettings) -> Unit,
     onClearHistory: () -> Unit,
+    onDeleteMemory: (String) -> Unit,
+    onClearMemories: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     isDefaultAssistant: Boolean = false,
     assistantRoleSupported: Boolean = false,
@@ -74,9 +79,14 @@ fun AuroraAssistantApp(
                         )
                         AuroraTab.SETTINGS -> SettingsPane(
                             settings = settings,
+                            memories = memories,
+                            appCount = appCount,
+                            accessibilityEnabled = accessibilityEnabled,
                             isDefaultAssistant = isDefaultAssistant,
                             assistantRoleSupported = assistantRoleSupported,
                             onUpdateSettings = onUpdateSettings,
+                            onDeleteMemory = onDeleteMemory,
+                            onClearMemories = onClearMemories,
                             onOpenAccessibilitySettings = onOpenAccessibilitySettings,
                             onRequestDefaultAssistant = onRequestDefaultAssistant,
                             modifier = Modifier.fillMaxSize()
@@ -317,7 +327,7 @@ private fun CommandBar(
             }
         } else {
             IconButton(onClick = onSend) {
-                Icon(Icons.Default.Send, contentDescription = "Send")
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
             }
         }
     }
@@ -353,9 +363,14 @@ private fun HistoryPane(
 @Composable
 private fun SettingsPane(
     settings: AssistantSettings,
+    memories: List<MemoryEntry>,
+    appCount: Int,
+    accessibilityEnabled: Boolean,
     isDefaultAssistant: Boolean,
     assistantRoleSupported: Boolean,
     onUpdateSettings: (AssistantSettings) -> Unit,
+    onDeleteMemory: (String) -> Unit,
+    onClearMemories: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onRequestDefaultAssistant: () -> Unit,
     modifier: Modifier = Modifier
@@ -381,19 +396,44 @@ private fun SettingsPane(
             }
         }
         item {
+            Column(modifier = Modifier.fillMaxWidth().auroraGlassCard().padding(14.dp)) {
+                Text("Local deterministic understanding", fontWeight = FontWeight.SemiBold)
+                Text(
+                    "No cloud fallback and no neural Android model runtime is integrated. Aurora validates every proposed tool deterministically.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+        item {
             Row(
                 modifier = Modifier.fillMaxWidth().auroraGlassCard().padding(14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Offline-Only AI")
-                    Text("No cloud fallback; all reasoning stays local.", style = MaterialTheme.typography.labelSmall)
+                    Text("Voice interaction")
+                    Text("Uses only an available on-device recognizer and local TTS voice.", style = MaterialTheme.typography.labelSmall)
                 }
-                Switch(
-                    checked = settings.offlineOnlyMode,
-                    onCheckedChange = { onUpdateSettings(settings.copy(offlineOnlyMode = it)) }
-                )
+                Switch(checked = settings.voiceEnabled, onCheckedChange = { onUpdateSettings(settings.copy(voiceEnabled = it)) })
+            }
+        }
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth().auroraGlassCard().padding(14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Save task history on this device")
+                    Text("Off by default. Raw screen snapshots are never saved.", style = MaterialTheme.typography.labelSmall)
+                }
+                Switch(checked = settings.persistTaskHistory, onCheckedChange = { onUpdateSettings(settings.copy(persistTaskHistory = it)) })
+            }
+        }
+        item {
+            Column(modifier = Modifier.fillMaxWidth().auroraGlassCard().padding(14.dp)) {
+                Text("Application discovery", fontWeight = FontWeight.SemiBold)
+                Text("$appCount launchable apps are currently visible through permitted PackageManager queries.", style = MaterialTheme.typography.bodySmall)
             }
         }
         item {
@@ -401,12 +441,40 @@ private fun SettingsPane(
                 Text("Accessibility Automation (Optional)", fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Used only for user-approved cross-app UI steps. Never bypasses lock screens, permission dialogs, or payments.",
+                    if (accessibilityEnabled) "Enabled. Aurora can inspect the active task's foreground screen; no background archive is kept."
+                    else "Disabled. Official intents still work; in-app observation and semantic controls require explicit enablement.",
                     style = MaterialTheme.typography.bodySmall
                 )
+                Spacer(Modifier.height(4.dp))
+                Text("Lock screens, permission dialogs, password fields and payment controls are denied.", style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = onOpenAccessibilitySettings) {
-                    Text("Open Android Accessibility Settings")
+                Button(onClick = onOpenAccessibilitySettings) { Text("Open Android Accessibility Settings") }
+            }
+        }
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Approved memories", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                TextButton(onClick = onClearMemories, enabled = memories.isNotEmpty()) { Text("Delete all") }
+            }
+        }
+        if (memories.isEmpty()) {
+            item { Text("No approved memories saved. Aurora never saves every conversation automatically.", style = MaterialTheme.typography.bodySmall) }
+        } else {
+            items(memories, key = { it.id }) { memory ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().auroraGlassCard().padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("${memory.category.name}: ${memory.key}", style = MaterialTheme.typography.labelMedium)
+                        Text(memory.value, style = MaterialTheme.typography.bodySmall)
+                    }
+                    TextButton(onClick = { onDeleteMemory(memory.id) }) { Text("Delete") }
                 }
             }
         }
@@ -444,6 +512,10 @@ private fun ConfirmationDialog(
                 Text(step.description)
                 Spacer(Modifier.height(6.dp))
                 Text("Tool: ${step.call.toolName}", style = MaterialTheme.typography.labelSmall)
+                step.call.arguments.forEach { (key, value) ->
+                    Text("$key: $value", style = MaterialTheme.typography.bodySmall)
+                }
+                Text("Approval applies to this step only.", style = MaterialTheme.typography.labelSmall)
             }
         },
         confirmButton = {

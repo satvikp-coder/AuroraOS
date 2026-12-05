@@ -25,11 +25,23 @@ class AuroraVoiceInteractionSession(context: Context) : VoiceInteractionSession(
             orientation = LinearLayout.VERTICAL
             setPadding(48, 48, 48, 48)
             addView(TextView(context).apply {
-                text = "Aurora Assistant"
+                text = context.getString(R.string.assistant_session_title)
                 textSize = 20f
             })
             addView(Button(context).apply {
-                text = "Open Aurora Assistant"
+                text = context.getString(R.string.assistant_talk)
+                contentDescription = context.getString(R.string.assistant_talk_desc)
+                setOnClickListener {
+                    startAssistantActivity(
+                        Intent(context, MainActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            .putExtra(MainActivity.EXTRA_START_VOICE, true)
+                    )
+                    finish()
+                }
+            })
+            addView(Button(context).apply {
+                text = context.getString(R.string.assistant_type)
                 setOnClickListener {
                     startAssistantActivity(
                         Intent(context, MainActivity::class.java)

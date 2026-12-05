@@ -8,23 +8,33 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.*
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
-import com.auroraos.assistant.ai.Qwen3LocalBackend
-import com.auroraos.assistant.broker.ActionBroker
-import com.auroraos.assistant.model.*
+import com.auroraos.assistant.model.ActionPlan
+import com.auroraos.assistant.model.AssistantSettings
+import com.auroraos.assistant.model.ChatMessage
+import com.auroraos.assistant.model.MemoryCategory
+import com.auroraos.assistant.model.MemoryEntry
+import com.auroraos.assistant.model.PlannedStep
+import com.auroraos.assistant.model.StepStatus
+import com.auroraos.assistant.model.TaskHistoryEntry
+import com.auroraos.assistant.model.TaskState
+import com.auroraos.assistant.model.UserGoal
 import com.auroraos.assistant.ui.AuroraAssistantApp
 import com.auroraos.assistant.voice.VoiceSessionController
 import com.auroraos.assistant.voice.VoiceState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.UUID
 
 class MainActivity : ComponentActivity() {
-    private val aiBackend = Qwen3LocalBackend()
-    private lateinit var broker: ActionBroker
+    private lateinit var runtime: AuroraRuntime.State
     private lateinit var sttEngine: AndroidSpeechToTextEngine
     private lateinit var ttsEngine: AndroidTextToSpeechEngine
     private lateinit var voiceController: VoiceSessionController
@@ -32,28 +42,29 @@ class MainActivity : ComponentActivity() {
     private var voiceJob: Job? = null
 
     private val micPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
-            startVoiceCapture()
-        } else {
-            appendSystemMessage("Microphone permission denied. Text input remains available.")
-        }
+        if (granted) startVoiceCapture() else appendSystemMessage("Microphone permission denied. Text input remains available.")
     }
-
-    private val roleLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        refreshRoleStatus()
-    }
+    private val roleLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { refreshRoleStatus() }
 
     private val messages = mutableStateListOf<ChatMessage>()
     private val history = mutableStateListOf<TaskHistoryEntry>()
+    private val memories = mutableStateListOf<MemoryEntry>()
     private var settings by mutableStateOf(AssistantSettings())
     private var pendingConfirmation by mutableStateOf<PlannedStep?>(null)
     private var confirmDeferred: CompletableDeferred<Boolean>? = null
     private var micListening by mutableStateOf(false)
     private var isExecuting by mutableStateOf(false)
     private var roleStatus by mutableStateOf(AssistantRoleStatus(roleSupported = false, isDefaultAssistant = false))
+    private var appCount by mutableStateOf(0)
+    private var accessibilityEnabled by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        runtime = AuroraRuntime.initialize(applicationContext)
+        settings = runtime.persistence.loadSettings()
+        if (settings.persistTaskHistory) history += runtime.persistence.loadHistory()
+        refreshMemories()
+        applyRememberedPreferences()
         sttEngine = AndroidSpeechToTextEngine(applicationContext)
         ttsEngine = AndroidTextToSpeechEngine(applicationContext)
         voiceController = VoiceSessionController(
@@ -61,16 +72,7 @@ class MainActivity : ComponentActivity() {
             tts = ttsEngine,
             hasMicPermission = {
                 ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-            }
-        )
-        broker = ActionBroker(
-            executor = AndroidToolExecutor(applicationContext),
-            permissionChecker = { perms ->
-                perms.all { p ->
-                    ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
-                }
             },
-            accessibilityEnabled = { AuroraAccessibilityService.instance != null }
         )
         refreshRoleStatus()
 
@@ -78,34 +80,47 @@ class MainActivity : ComponentActivity() {
             AuroraAssistantApp(
                 messages = messages,
                 history = history,
+                memories = memories,
                 settings = settings,
                 pendingConfirmation = pendingConfirmation,
                 micListening = micListening,
                 isExecuting = isExecuting,
-                onSendCommand = { cmd -> runCommand(cmd) },
+                appCount = appCount,
+                accessibilityEnabled = accessibilityEnabled,
+                onSendCommand = { command -> runCommand(command) },
                 onToggleVoice = { handleVoiceToggle() },
                 onCancelExecution = { cancelActive() },
                 onConfirmStep = { approved ->
                     confirmDeferred?.complete(approved)
+                    confirmDeferred = null
                     pendingConfirmation = null
                 },
-                onUpdateSettings = { settings = it },
-                onClearHistory = { history.clear() },
-                onOpenAccessibilitySettings = {
-                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                },
+                onUpdateSettings = { updated -> updateSettings(updated) },
+                onClearHistory = { clearHistory() },
+                onDeleteMemory = { id -> deleteMemory(id) },
+                onClearMemories = { clearMemories() },
+                onOpenAccessibilitySettings = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                 isDefaultAssistant = roleStatus.isDefaultAssistant,
                 assistantRoleSupported = roleStatus.roleSupported,
-                onRequestDefaultAssistant = {
-                    roleLauncher.launch(AssistantRoleHelper.createSelectAssistantIntent(this))
-                }
+                onRequestDefaultAssistant = { roleLauncher.launch(AssistantRoleHelper.createSelectAssistantIntent(this)) },
             )
         }
+        if (intent.getBooleanExtra(EXTRA_START_VOICE, false)) window.decorView.post { handleVoiceToggle() }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_START_VOICE, false)) handleVoiceToggle()
     }
 
     override fun onResume() {
         super.onResume()
+        AuroraRuntime.refreshApplications(applicationContext)
+        appCount = runtime.registry.allApps().count { it.isLaunchable }
+        accessibilityEnabled = AuroraAccessibilityService.instance != null
         refreshRoleStatus()
+        refreshMemories()
     }
 
     override fun onPause() {
@@ -127,59 +142,108 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun runCommand(command: String) {
-        messages += ChatMessage(
-            id = UUID.randomUUID().toString(),
-            isUser = true,
-            text = command,
-            timestampMs = System.currentTimeMillis()
-        )
-        activeJob?.cancel()
+        if (isExecuting || command.isBlank()) return
+        messages += ChatMessage(UUID.randomUUID().toString(), true, command, System.currentTimeMillis())
+        val messageId = UUID.randomUUID().toString()
+        messages += ChatMessage(messageId, false, "Understanding your request…", System.currentTimeMillis())
         activeJob = lifecycleScope.launch {
             isExecuting = true
-            val plan = aiBackend.generatePlan(command)
-            val msgId = UUID.randomUUID().toString()
-            messages += ChatMessage(
-                id = msgId,
-                isUser = false,
-                text = "Executing ${plan.understoodIntent}...",
-                timestampMs = System.currentTimeMillis(),
-                plan = plan
-            )
-            val finalPlan = broker.executePlan(
-                initialPlan = plan,
-                confirmStep = { step ->
-                    val def = CompletableDeferred<Boolean>()
-                    confirmDeferred = def
-                    pendingConfirmation = step
-                    def.await()
-                },
-                onUpdate = { updated ->
-                    val idx = messages.indexOfFirst { it.id == msgId }
-                    if (idx >= 0) messages[idx] = messages[idx].copy(plan = updated)
-                }
-            )
-            val finalStatus = when {
-                finalPlan.isCancelled -> StepStatus.CANCELLED
-                finalPlan.steps.all { it.status == StepStatus.SUCCEEDED } -> StepStatus.SUCCEEDED
-                finalPlan.steps.all { it.status == StepStatus.SUCCEEDED || it.status == StepStatus.HANDED_OFF } -> StepStatus.HANDED_OFF
-                else -> StepStatus.FAILED
-            }
-            history.add(
-                0,
-                TaskHistoryEntry(
-                    planId = finalPlan.planId,
-                    userCommand = command,
-                    understoodIntent = finalPlan.understoodIntent,
-                    timestampMs = System.currentTimeMillis(),
-                    finalStatus = finalStatus,
-                    summary = finalPlan.steps.lastOrNull()?.result?.message ?: finalStatus.name,
-                    steps = finalPlan.steps
+            try {
+                val engine = AuroraRuntime.createExecutionEngine(applicationContext)
+                val result = engine.execute(
+                    command = command,
+                    confirmStep = { step ->
+                        val deferred = CompletableDeferred<Boolean>()
+                        confirmDeferred = deferred
+                        pendingConfirmation = step
+                        deferred.await()
+                    },
+                    onUpdate = { plan -> updatePlanMessage(messageId, plan) },
                 )
-            )
-            isExecuting = false
-            val spoken = finalPlan.steps.lastOrNull()?.result?.message ?: finalPlan.understoodIntent
-            voiceController.speakResponse(spoken)
+                updatePlanMessage(messageId, result.plan, result.message)
+                recordHistory(command, result.plan, result.state, result.message)
+                if (result.state == TaskState.WAITING_FOR_USER && result.intent.goal in setOf(UserGoal.SHOPPING, UserGoal.COMMUNICATE)) {
+                    AuroraRuntime.reviewInterruptedPlan(result.plan)
+                } else if (result.state in setOf(TaskState.COMPLETED, TaskState.FAILED, TaskState.CANCELLED)) {
+                    AuroraRuntime.reviewInterruptedPlan(null)
+                }
+                refreshMemories()
+                applyRememberedPreferences()
+                voiceController.speakResponse(result.message)
+            } catch (cancelled: CancellationException) {
+                updatePlanMessage(messageId, null, "Task cancelled. No remaining steps were executed.")
+            } catch (error: Exception) {
+                updatePlanMessage(messageId, null, "Aurora stopped safely: ${error.message ?: error.javaClass.simpleName}")
+            } finally {
+                confirmDeferred?.cancel()
+                confirmDeferred = null
+                pendingConfirmation = null
+                isExecuting = false
+                activeJob = null
+            }
         }
+    }
+
+    private fun updatePlanMessage(id: String, plan: ActionPlan?, text: String? = null) {
+        val index = messages.indexOfFirst { it.id == id }
+        if (index < 0) return
+        messages[index] = messages[index].let { current ->
+            current.copy(text = text ?: current.text, plan = plan ?: current.plan)
+        }
+    }
+
+    private fun recordHistory(command: String, plan: ActionPlan?, state: TaskState, summary: String) {
+        val status = when (state) {
+            TaskState.COMPLETED -> StepStatus.SUCCEEDED
+            TaskState.CANCELLED -> StepStatus.CANCELLED
+            TaskState.FAILED -> StepStatus.FAILED
+            TaskState.WAITING_FOR_USER -> if (plan?.steps?.any { it.status == StepStatus.HANDED_OFF } == true) StepStatus.HANDED_OFF else StepStatus.AWAITING_CONFIRMATION
+            else -> StepStatus.RUNNING
+        }
+        history.add(0, TaskHistoryEntry(plan?.planId ?: UUID.randomUUID().toString(), command, plan?.understoodIntent ?: "Request", System.currentTimeMillis(), status, summary, plan?.steps.orEmpty()))
+        if (settings.persistTaskHistory) runtime.persistence.saveHistory(history)
+    }
+
+    private fun updateSettings(updated: AssistantSettings) {
+        settings = updated
+        runtime.persistence.saveSettings(updated)
+        if (!updated.persistTaskHistory) {
+            runtime.persistence.saveHistory(emptyList())
+        } else {
+            runtime.persistence.saveHistory(history)
+        }
+    }
+
+    private fun clearHistory() {
+        history.clear()
+        runtime.persistence.saveHistory(emptyList())
+    }
+
+    private fun refreshMemories() {
+        memories.clear()
+        memories += runtime.memoryStore.listAll()
+    }
+
+    private fun applyRememberedPreferences() {
+        val theme = runtime.memoryStore.get(MemoryCategory.PREFERENCE, "theme")?.value?.lowercase()
+        val dark = when {
+            theme?.contains("dark") == true -> true
+            theme?.contains("light") == true -> false
+            else -> return
+        }
+        if (settings.darkTheme != dark) updateSettings(settings.copy(darkTheme = dark))
+    }
+
+    private fun deleteMemory(id: String) {
+        runtime.memoryStore.delete(id)
+        AuroraRuntime.refreshApplications(applicationContext)
+        refreshMemories()
+    }
+
+    private fun clearMemories() {
+        runtime.memoryStore.clearAll()
+        AuroraRuntime.refreshApplications(applicationContext)
+        refreshMemories()
     }
 
     private fun handleVoiceToggle() {
@@ -189,8 +253,11 @@ class MainActivity : ComponentActivity() {
             micListening = false
             return
         }
-        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        if (!granted) {
+        if (!settings.voiceEnabled) {
+            appendSystemMessage("Voice is disabled in Settings. Text input remains available.")
+            return
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
@@ -201,12 +268,15 @@ class MainActivity : ComponentActivity() {
         voiceJob?.cancel()
         voiceJob = lifecycleScope.launch {
             micListening = true
-            val transcript = voiceController.startPushToTalk()
-            micListening = false
-            if (!transcript.isNullOrBlank()) {
-                runCommand(transcript)
-            } else if (voiceController.state != VoiceState.IDLE || voiceController.lastError != null) {
-                appendSystemMessage(voiceController.lastError ?: "Voice input unavailable. Use text input.")
+            try {
+                val transcript = voiceController.startPushToTalk()
+                if (!transcript.isNullOrBlank()) {
+                    runCommand(transcript)
+                } else if (voiceController.state != VoiceState.IDLE || voiceController.lastError != null) {
+                    appendSystemMessage(voiceController.lastError ?: "Voice input unavailable. Use text input.")
+                }
+            } finally {
+                micListening = false
             }
         }
     }
@@ -215,18 +285,17 @@ class MainActivity : ComponentActivity() {
         activeJob?.cancel()
         voiceJob?.cancel()
         voiceController.cancelAll()
-        micListening = false
         confirmDeferred?.complete(false)
+        confirmDeferred = null
         pendingConfirmation = null
-        isExecuting = false
+        micListening = false
     }
 
     private fun appendSystemMessage(text: String) {
-        messages += ChatMessage(
-            id = UUID.randomUUID().toString(),
-            isUser = false,
-            text = text,
-            timestampMs = System.currentTimeMillis()
-        )
+        messages += ChatMessage(UUID.randomUUID().toString(), false, text, System.currentTimeMillis())
+    }
+
+    companion object {
+        const val EXTRA_START_VOICE = "com.auroraos.assistant.extra.START_VOICE"
     }
 }

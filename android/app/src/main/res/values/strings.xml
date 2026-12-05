@@ -3,4 +3,8 @@
     <string name="app_name">Aurora Assistant</string>
     <string name="accessibility_service_label">Aurora Optional UI Automation</string>
     <string name="accessibility_service_desc">Optional, user-controlled cross-app automation for Aurora Assistant. Never bypasses lock screens, permission dialogs, or payments.</string>
+    <string name="assistant_session_title">Aurora Assistant</string>
+    <string name="assistant_talk">Talk to Aurora</string>
+    <string name="assistant_talk_desc">Open Aurora and start push-to-talk voice input</string>
+    <string name="assistant_type">Type a request</string>
 </resources>
