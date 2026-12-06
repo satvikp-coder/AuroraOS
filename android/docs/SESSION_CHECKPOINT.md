@@ -12,6 +12,7 @@
   - `46e54d1` — resolved-control safety, semantic postconditions, redacted persistence and regression fixes.
   - `a593737` — Kotlin formatting and static-analysis gate.
   - `46d1e88` — resolved action-family and stable-identity verification.
+  - `e7ea01a` — app-module redacted-history serialization fix for emulator CI.
 - Documentation changes are pending final commit.
 - PR must remain draft; no merge without explicit owner approval.
 
@@ -21,10 +22,10 @@
 - Baseline lint/unit/debug APK build passed before edits.
 - Final clean local command: `./gradlew clean ktlintCheck lint test :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --max-workers=2` — passed.
 - Final JVM XML result: 12 suites, 91 tests, 0 failures, 0 errors, 0 skipped.
-- Local APK: `android/app/build/outputs/apk/debug/app-debug.apk`, 16,148,285 bytes, SHA-256 `BEE1AA72370E1AD6925E9F86CD3CD160B1979E1F3D00DC16AF8451B840FB5D14`.
+- Local APK: `android/app/build/outputs/apk/debug/app-debug.apk`, 16,150,670 bytes, SHA-256 `55205B28E856060872A197D9E652DE96DA38EAFE2B22965515EFB142AC6D6C23`.
 - Android lint: no errors; 30 dependency-version warnings remain.
 - Independent safety review identified 12 issues; fixes and negative tests were added, followed by a targeted re-review.
-- No local AVD is configured. Instrumentation is compiled locally and runs in the Android 14 CI emulator job.
+- No local AVD is configured. Instrumentation was compiled locally; all 7 tests passed in Android 14 CI emulator run `47589282997`.
 
 ## Constraints and remaining work
 

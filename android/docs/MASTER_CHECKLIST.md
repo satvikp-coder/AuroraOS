@@ -38,6 +38,6 @@ Legend: `[x]` implemented with the noted evidence; `[~]` partial or verification
 - [x] Baseline and changed JVM regression suites executed locally.
 - [x] Android lint, debug APK and androidTest APK builds executed locally.
 - [x] Kotlin formatting/static-analysis gate configured.
-- [~] Android 14 emulator instrumentation configured; execution result pending CI.
+- [x] Android 14 emulator instrumentation: all 7 tests passed in CI run `47589282997`.
 - [ ] Draft PR updated and all required CI checks green.
 - [ ] Physical-device validation (prohibited by repository policy; not claimed).
