@@ -50,7 +50,7 @@ object AuroraRuntime {
         val agentRuntime =
             AuroraAgentRuntime(
                 planner = planner,
-                memoryStore = memory,
+                memoryStore = agentStore,
                 agentStore = agentStore,
                 screenObserver = AuroraAccessibilityService.instance,
             )

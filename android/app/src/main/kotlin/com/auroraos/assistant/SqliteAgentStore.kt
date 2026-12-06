@@ -144,6 +144,7 @@ class SqliteAgentStore(
             legacy.listPendingApprovals().forEach { saveApproval(it) }
             legacy.listEvents().forEach { appendEvent(it) }
             legacy.listAll().forEach { save(it) }
+            AndroidMemoryStore(appContext).listAll().forEach { save(it) }
             meta.edit().putBoolean("migrated_v1", true).apply()
         }
     }
