@@ -112,6 +112,31 @@ class SqliteAgentStore(
         )
         db.execSQL(
             """
+            CREATE TABLE IF NOT EXISTS task_steps (
+                step_id TEXT PRIMARY KEY,
+                task_id TEXT NOT NULL,
+                ordinal INTEGER NOT NULL,
+                action_type TEXT NOT NULL,
+                params_json TEXT NOT NULL,
+                postcondition_spec TEXT NOT NULL,
+                is_consequential INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                attempt_count INTEGER NOT NULL,
+                idempotency_key TEXT NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_task_steps_task_id ON task_steps(task_id, ordinal)")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS notification_dedup (
+                dedup_key TEXT PRIMARY KEY,
+                last_notified_ms INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
             CREATE TABLE IF NOT EXISTS memories (
                 id TEXT PRIMARY KEY,
                 category TEXT NOT NULL,
@@ -438,6 +463,6 @@ class SqliteAgentStore(
 
     companion object {
         private const val DB_NAME = "aurora_local_dot.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
     }
 }
