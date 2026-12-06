@@ -5,16 +5,19 @@ import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import com.auroraos.assistant.broker.ActionBroker
 import com.auroraos.assistant.broker.AppDiscoveryRegistry
+import com.auroraos.assistant.broker.AuroraAgentRuntime
 import com.auroraos.assistant.broker.ComposableTaskPlanner
 import com.auroraos.assistant.broker.TaskExecutionEngine
 
-/** Process-local composition root; persistent state lives in AndroidLocalPersistence/AndroidMemoryStore. */
+/** Process-local composition root; persistent state lives in AndroidLocalPersistence/AndroidMemoryStore/SharedPreferencesAgentStore. */
 object AuroraRuntime {
     data class State(
         val registry: AppDiscoveryRegistry,
         val memoryStore: AndroidMemoryStore,
         val persistence: AndroidLocalPersistence,
         val planner: ComposableTaskPlanner,
+        val agentStore: SharedPreferencesAgentStore,
+        val agentRuntime: AuroraAgentRuntime,
     )
 
     @Volatile
@@ -43,7 +46,15 @@ object AuroraRuntime {
                 memory,
                 isAccessibilityAvailable = { AuroraAccessibilityService.instance != null },
             )
-        return State(registry, memory, persistence, planner).also { state = it }
+        val agentStore = SharedPreferencesAgentStore(appContext)
+        val agentRuntime =
+            AuroraAgentRuntime(
+                planner = planner,
+                memoryStore = memory,
+                agentStore = agentStore,
+                screenObserver = AuroraAccessibilityService.instance,
+            )
+        return State(registry, memory, persistence, planner, agentStore, agentRuntime).also { state = it }
     }
 
     fun refreshApplications(context: Context) {
