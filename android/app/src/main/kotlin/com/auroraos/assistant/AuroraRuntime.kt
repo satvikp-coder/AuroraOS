@@ -16,7 +16,7 @@ object AuroraRuntime {
         val memoryStore: AndroidMemoryStore,
         val persistence: AndroidLocalPersistence,
         val planner: ComposableTaskPlanner,
-        val agentStore: SharedPreferencesAgentStore,
+        val agentStore: SqliteAgentStore,
         val agentRuntime: AuroraAgentRuntime,
     )
 
@@ -46,7 +46,7 @@ object AuroraRuntime {
                 memory,
                 isAccessibilityAvailable = { AuroraAccessibilityService.instance != null },
             )
-        val agentStore = SharedPreferencesAgentStore(appContext)
+        val agentStore = SqliteAgentStore(appContext)
         val agentRuntime =
             AuroraAgentRuntime(
                 planner = planner,
@@ -54,6 +54,7 @@ object AuroraRuntime {
                 agentStore = agentStore,
                 screenObserver = AuroraAccessibilityService.instance,
             )
+        agentRuntime.recoverInterruptedTasks()
         return State(registry, memory, persistence, planner, agentStore, agentRuntime).also { state = it }
     }
 

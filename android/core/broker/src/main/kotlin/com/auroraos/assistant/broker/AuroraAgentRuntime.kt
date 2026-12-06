@@ -209,6 +209,32 @@ class AuroraAgentRuntime(
 
     fun incompleteTasks(): List<AgentTask> = agentStore.listTasks().incompleteTasks()
 
+    /**
+     * Startup recovery: classifies interrupted non-terminal tasks.
+     * Consequential tasks interrupted mid-execution are marked FAILED/paused for user review
+     * and never automatically re-executed.
+     */
+    fun recoverInterruptedTasks(): List<AgentTask> {
+        val recovered = mutableListOf<AgentTask>()
+        for (task in incompleteTasks()) {
+            if (task.state == TaskState.EXECUTING) {
+                val updated =
+                    task.copy(
+                        state = TaskState.WAITING_FOR_USER,
+                        updatedAtEpochMs = System.currentTimeMillis(),
+                    )
+                agentStore.saveTask(updated)
+                emit(
+                    task.id,
+                    "RECOVERY_REVIEW",
+                    "Task interrupted mid-execution; review before continuing to avoid duplicate side effects.",
+                )
+                recovered += updated
+            }
+        }
+        return recovered
+    }
+
     fun statusSummary(): String {
         val incomplete = incompleteTasks()
         val pendingApprovals = agentStore.listPendingApprovals()
