@@ -6,10 +6,14 @@ import com.auroraos.assistant.model.AgentTask
 import com.auroraos.assistant.model.ApprovalRequest
 import com.auroraos.assistant.model.ExecutionOutcome
 import com.auroraos.assistant.model.LocalModelState
+import com.auroraos.assistant.model.MemoryEntry
 import com.auroraos.assistant.model.TaskCheckpoint
 import com.auroraos.assistant.model.TaskState
 import com.auroraos.assistant.model.ToolCall
 import com.auroraos.assistant.model.ToolResult
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
 
 /**
@@ -26,6 +30,25 @@ class AuroraAgentRuntime(
     private val appLauncher: (String) -> Boolean = { false },
     val localModelState: LocalModelState = LocalModelState.UNAVAILABLE,
 ) {
+    private val _tasksFlow = MutableStateFlow(agentStore.listTasks())
+    val tasksFlow: StateFlow<List<AgentTask>> = _tasksFlow.asStateFlow()
+
+    private val _approvalsFlow = MutableStateFlow(agentStore.listPendingApprovals())
+    val approvalsFlow: StateFlow<List<ApprovalRequest>> = _approvalsFlow.asStateFlow()
+
+    private val _eventsFlow = MutableStateFlow(agentStore.listEvents())
+    val eventsFlow: StateFlow<List<AgentEvent>> = _eventsFlow.asStateFlow()
+
+    private val _memoriesFlow = MutableStateFlow(memoryStore.listAll())
+    val memoriesFlow: StateFlow<List<MemoryEntry>> = _memoriesFlow.asStateFlow()
+
+    fun refreshSnapshot() {
+        _tasksFlow.value = agentStore.listTasks()
+        _approvalsFlow.value = agentStore.listPendingApprovals()
+        _eventsFlow.value = agentStore.listEvents()
+        _memoriesFlow.value = memoryStore.listAll()
+    }
+
     fun createGoal(
         title: String,
         description: String,
@@ -257,5 +280,6 @@ class AuroraAgentRuntime(
                 message = message,
             ),
         )
+        refreshSnapshot()
     }
 }

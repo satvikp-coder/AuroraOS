@@ -16,13 +16,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 object AuroraColors {
-    val DeepSpace = Color(0xFF090D16)
+    val DeepSpace = Color(0xFF070B14)
+    val DeepSlate = Color(0xFF0D1424)
     val AuroraTeal = Color(0xFF2DD4BF)
     val AuroraBlue = Color(0xFF38BDF8)
-    val GlassSurfaceDark = Color(0xE6162033)
-    val GlassBorderDark = Color(0x4D94A3B8)
-    val GlassSurfaceLight = Color(0xF2FFFFFF)
-    val GlassBorderLight = Color(0x400F172A)
+    val AuroraViolet = Color(0xFF818CF8)
+    val GlassSurfaceDark = Color(0xFF131D31)
+    val GlassSurfaceElevated = Color(0xFF1A2742)
+    val GlassBorderDark = Color(0xFF283A5C)
+    val GlassSurfaceLight = Color(0xFFFFFFFF)
+    val GlassBorderLight = Color(0xFFCBD9EA)
     val DangerRed = Color(0xFFF87171)
     val WarnAmber = Color(0xFFFBBF24)
     val OkGreen = Color(0xFF34D399)
@@ -30,21 +33,23 @@ object AuroraColors {
 
 private val DarkScheme =
     darkColorScheme(
-        primary = AuroraColors.AuroraTeal,
-        onPrimary = Color(0xFF042F2E),
-        primaryContainer = Color(0xFF134E4A),
-        onPrimaryContainer = Color(0xFFCCFBF1),
-        secondary = AuroraColors.AuroraBlue,
-        onSecondary = Color(0xFF082F49),
-        secondaryContainer = Color(0xFF1E293B),
-        onSecondaryContainer = Color(0xFFF8FAFC),
+        primary = AuroraColors.AuroraBlue,
+        onPrimary = Color(0xFF031926),
+        primaryContainer = Color(0xFF0E344D),
+        onPrimaryContainer = Color(0xFFE2F1FF),
+        secondary = AuroraColors.AuroraTeal,
+        onSecondary = Color(0xFF042622),
+        secondaryContainer = Color(0xFF103A38),
+        onSecondaryContainer = Color(0xFFCFFAFE),
+        tertiary = AuroraColors.AuroraViolet,
+        onTertiary = Color(0xFF13113A),
         background = AuroraColors.DeepSpace,
-        onBackground = Color(0xFFF8FAFC),
-        surface = AuroraColors.GlassSurfaceDark,
-        onSurface = Color(0xFFF8FAFC),
-        surfaceVariant = Color(0xFF1E293B),
-        onSurfaceVariant = Color(0xFFCBD5E1),
-        outline = Color(0x6694A3B8),
+        onBackground = Color(0xFFF1F5F9),
+        surface = AuroraColors.DeepSlate,
+        onSurface = Color(0xFFF1F5F9),
+        surfaceVariant = AuroraColors.GlassSurfaceDark,
+        onSurfaceVariant = Color(0xFF94A3B8),
+        outline = AuroraColors.GlassBorderDark,
     )
 
 private val LightScheme =
