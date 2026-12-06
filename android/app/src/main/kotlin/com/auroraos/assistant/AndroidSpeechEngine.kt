@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -84,108 +86,123 @@ class AndroidSpeechToTextEngine(
     override val isAvailable: Boolean
         get() = backend.isOnDeviceAvailable()
 
+    private fun runOnMain(block: () -> Unit) {
+        val mainLooper = runCatching { Looper.getMainLooper() }.getOrNull()
+        if (mainLooper == null || Looper.myLooper() == mainLooper) {
+            block()
+        } else {
+            Handler(mainLooper).post(block)
+        }
+    }
+
     override suspend fun recognizeOnce(): String? =
         suspendCancellableCoroutine { cont ->
-            if (!backend.isOnDeviceAvailable()) {
-                cont.resumeWith(
-                    Result.failure(
-                        IllegalStateException("On-device offline speech recognition is unavailable on this device."),
-                    ),
-                )
-                return@suspendCancellableCoroutine
-            }
-
-            // Clean up any previous session before starting a new one.
-            cancel()
-            val sessionId = sessionCounter.incrementAndGet()
-
-            val sr =
-                try {
-                    backend.createOnDeviceRecognizer()
-                } catch (t: Throwable) {
-                    runCatching { Log.w("AuroraSpeech", "Failed to create on-device SpeechRecognizer", t) }
-                    null
+            runOnMain {
+                if (!backend.isOnDeviceAvailable()) {
+                    cont.resumeWith(
+                        Result.failure(
+                            IllegalStateException("On-device offline speech recognition is unavailable on this device."),
+                        ),
+                    )
+                    return@runOnMain
                 }
-            if (sr == null) {
-                cont.resumeWith(
-                    Result.failure(
-                        IllegalStateException("Failed to create on-device offline speech recognizer."),
-                    ),
-                )
-                return@suspendCancellableCoroutine
-            }
-            recognizer = sr
 
-            val intent = backend.createRecognitionIntent()
-            sr.setRecognitionListener(
-                object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {}
+                // Clean up any previous session before starting a new one.
+                cancel()
+                val sessionId = sessionCounter.incrementAndGet()
 
-                    override fun onBeginningOfSpeech() {}
+                val sr =
+                    try {
+                        backend.createOnDeviceRecognizer()
+                    } catch (t: Throwable) {
+                        runCatching { Log.w("AuroraSpeech", "Failed to create on-device SpeechRecognizer", t) }
+                        null
+                    }
+                if (sr == null) {
+                    cont.resumeWith(
+                        Result.failure(
+                            IllegalStateException("Failed to create on-device offline speech recognizer."),
+                        ),
+                    )
+                    return@runOnMain
+                }
+                recognizer = sr
 
-                    override fun onRmsChanged(rmsdB: Float) {}
+                val intent = backend.createRecognitionIntent()
+                sr.setRecognitionListener(
+                    object : RecognitionListener {
+                        override fun onReadyForSpeech(params: Bundle?) {}
 
-                    override fun onBufferReceived(buffer: ByteArray?) {}
+                        override fun onBeginningOfSpeech() {}
 
-                    override fun onEndOfSpeech() {}
+                        override fun onRmsChanged(rmsdB: Float) {}
 
-                    override fun onPartialResults(partialResults: Bundle?) {}
+                        override fun onBufferReceived(buffer: ByteArray?) {}
 
-                    override fun onEvent(
-                        eventType: Int,
-                        params: Bundle?,
-                    ) {}
+                        override fun onEndOfSpeech() {}
 
-                    override fun onError(error: Int) {
-                        if (sessionCounter.get() != sessionId) return
-                        runCatching { Log.w("AuroraSpeech", "On-device SpeechRecognizer onError=$error") }
-                        sr.destroy()
-                        if (recognizer === sr) recognizer = null
-                        if (!cont.isActive) return
-                        when (error) {
-                            SpeechRecognizer.ERROR_NO_MATCH,
-                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
-                            -> cont.resume(null)
-                            SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
-                            SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
-                            ->
-                                cont.resumeWith(
-                                    Result.failure(
-                                        IllegalStateException("On-device speech language pack is unavailable (error $error)."),
-                                    ),
-                                )
-                            else ->
-                                cont.resumeWith(
-                                    Result.failure(IllegalStateException("On-device speech recognizer error code $error")),
-                                )
+                        override fun onPartialResults(partialResults: Bundle?) {}
+
+                        override fun onEvent(
+                            eventType: Int,
+                            params: Bundle?,
+                        ) {}
+
+                        override fun onError(error: Int) {
+                            if (sessionCounter.get() != sessionId) return
+                            runCatching { Log.w("AuroraSpeech", "On-device SpeechRecognizer onError=$error") }
+                            sr.destroy()
+                            if (recognizer === sr) recognizer = null
+                            if (!cont.isActive) return
+                            when (error) {
+                                SpeechRecognizer.ERROR_NO_MATCH,
+                                SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
+                                -> cont.resume(null)
+                                SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+                                SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
+                                ->
+                                    cont.resumeWith(
+                                        Result.failure(
+                                            IllegalStateException("On-device speech language pack is unavailable (error $error)."),
+                                        ),
+                                    )
+                                else ->
+                                    cont.resumeWith(
+                                        Result.failure(IllegalStateException("On-device speech recognizer error code $error")),
+                                    )
+                            }
                         }
-                    }
 
-                    override fun onResults(results: Bundle?) {
-                        if (sessionCounter.get() != sessionId) return
-                        val text = backend.extractTopResult(results)
+                        override fun onResults(results: Bundle?) {
+                            if (sessionCounter.get() != sessionId) return
+                            val text = backend.extractTopResult(results)
+                            sr.destroy()
+                            if (recognizer === sr) recognizer = null
+                            if (cont.isActive) cont.resume(text)
+                        }
+                    },
+                )
+                cont.invokeOnCancellation {
+                    if (sessionCounter.get() == sessionId) {
+                        sessionCounter.incrementAndGet()
+                    }
+                    runOnMain {
+                        sr.cancel()
                         sr.destroy()
                         if (recognizer === sr) recognizer = null
-                        if (cont.isActive) cont.resume(text)
                     }
-                },
-            )
-            cont.invokeOnCancellation {
-                if (sessionCounter.get() == sessionId) {
-                    sessionCounter.incrementAndGet()
                 }
-                sr.cancel()
-                sr.destroy()
-                if (recognizer === sr) recognizer = null
+                sr.startListening(intent)
             }
-            sr.startListening(intent)
         }
 
     override fun cancel() {
         sessionCounter.incrementAndGet()
-        recognizer?.cancel()
-        recognizer?.destroy()
-        recognizer = null
+        runOnMain {
+            recognizer?.cancel()
+            recognizer?.destroy()
+            recognizer = null
+        }
     }
 }
 
