@@ -22,7 +22,7 @@
 - Baseline lint/unit/debug APK build passed before edits.
 - Final clean local command: `./gradlew clean ktlintCheck lint test :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --max-workers=2` — passed.
 - Final JVM XML result: 12 suites, 91 tests, 0 failures, 0 errors, 0 skipped.
-- Local APK: `android/app/build/outputs/apk/debug/app-debug.apk`, 16,150,670 bytes, SHA-256 `55205B28E856060872A197D9E652DE96DA38EAFE2B22965515EFB142AC6D6C23`.
+- Local APK: `android/app/build/outputs/apk/debug/app-debug.apk`, 16,077,666 bytes, SHA-256 `B4A59A68E44A532F51AA942BAF43D8DF55D141F8E15B49B11ECF79832B9A8F82` (final clean build).
 - Android lint: no errors; 30 dependency-version warnings remain.
 - Independent safety review identified 12 issues; fixes and negative tests were added, followed by a targeted re-review.
 - No local AVD is configured. Instrumentation was compiled locally; all 7 tests passed in Android 14 CI emulator run `47589282997`.

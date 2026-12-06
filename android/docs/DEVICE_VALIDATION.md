@@ -10,7 +10,7 @@ Therefore this report contains **no** Galaxy F04 screenshot, RAM, PSS, token-rat
 
 The final local clean build ran `ktlintCheck`, Android lint, JVM tests, debug APK assembly and androidTest APK assembly successfully. JVM XML results contain 91 tests with zero failures/errors/skips. Seven instrumentation tests were compiled locally because no AVD is configured. The Android 14 CI emulator then executed all 7 tests successfully in run `47589282997` (`BUILD SUCCESSFUL`). This is emulator evidence, not physical-device evidence.
 
-Local APK at the final code commit `e7ea01a`: `android/app/build/outputs/apk/debug/app-debug.apk`, 16,150,670 bytes, SHA-256 `55205B28E856060872A197D9E652DE96DA38EAFE2B22965515EFB142AC6D6C23`. This is build evidence, not device compatibility evidence.
+Local APK at the final code commit `e7ea01a`: `android/app/build/outputs/apk/debug/app-debug.apk`, 16,077,666 bytes, SHA-256 `B4A59A68E44A532F51AA942BAF43D8DF55D141F8E15B49B11ECF79832B9A8F82` (final clean build). This is build evidence, not device compatibility evidence.
 
 ## Acceptable future evidence
 

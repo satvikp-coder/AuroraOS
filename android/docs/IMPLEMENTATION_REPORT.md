@@ -52,8 +52,9 @@ Result: `BUILD SUCCESSFUL`.
 
 - Path: `android/app/build/outputs/apk/debug/app-debug.apk`
 - Final code commit used for APK: `e7ea01a` (subsequent commits change documentation only).
-- Size: **16,150,670 bytes**.
-- SHA-256: `55205B28E856060872A197D9E652DE96DA38EAFE2B22965515EFB142AC6D6C23`.
+- Size: **16,077,666 bytes**.
+- SHA-256: `B4A59A68E44A532F51AA942BAF43D8DF55D141F8E15B49B11ECF79832B9A8F82`.
+- This hash is from a final `clean` build; larger incremental artifacts contained stale output and are not used as evidence.
 
 ## Device, RAM and performance
 
