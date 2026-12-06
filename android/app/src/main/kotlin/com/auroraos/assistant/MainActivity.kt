@@ -169,6 +169,7 @@ class MainActivity : ComponentActivity() {
                         )
                     updatePlanMessage(messageId, result.plan, result.message)
                     recordHistory(command, result.plan, result.state, result.message)
+                    AuroraRuntime.initialize(applicationContext).agentRuntime.recordExecutionResult(command, result)
                     if (result.state == TaskState.WAITING_FOR_USER && result.intent.requiresUserReview) {
                         AuroraRuntime.reviewInterruptedPlan(result.plan)
                     } else if (result.state in setOf(TaskState.COMPLETED, TaskState.FAILED, TaskState.CANCELLED)) {

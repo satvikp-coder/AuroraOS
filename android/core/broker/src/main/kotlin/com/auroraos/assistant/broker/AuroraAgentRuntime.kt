@@ -137,6 +137,44 @@ class AuroraAgentRuntime(
         return task
     }
 
+    fun recordExecutionResult(
+        command: String,
+        result: TaskExecutionResult,
+        goalId: String? = null,
+    ): AgentTask {
+        val taskId = "task_${UUID.randomUUID()}"
+        val checkpointId = "ckpt_${UUID.randomUUID()}"
+        val stepCount = result.plan?.steps?.size ?: 0
+        val checkpoint =
+            TaskCheckpoint(
+                id = checkpointId,
+                taskId = taskId,
+                stepIndex = stepCount,
+                state = result.state,
+                summary = result.message,
+                contextSnapshot =
+                    buildMap {
+                        result.intent.targetApp?.let { put("targetApp", it) }
+                        result.intent.targetEntity?.let { put("targetEntity", it) }
+                        put("action", result.intent.action)
+                    },
+            )
+        agentStore.saveCheckpoint(checkpoint)
+        val task =
+            AgentTask(
+                id = taskId,
+                goalId = goalId,
+                command = command.trim(),
+                state = result.state,
+                currentStepIndex = stepCount,
+                totalSteps = stepCount.coerceAtLeast(1),
+                lastCheckpointId = checkpointId,
+            )
+        agentStore.saveTask(task)
+        emit(taskId, result.state.name, result.message)
+        return task
+    }
+
     fun resolveApproval(
         approvalId: String,
         approved: Boolean,
