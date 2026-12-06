@@ -8,10 +8,23 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.auroraos.assistant.model.ActionPlan
@@ -24,6 +37,8 @@ import com.auroraos.assistant.model.StepStatus
 import com.auroraos.assistant.model.TaskHistoryEntry
 import com.auroraos.assistant.model.TaskState
 import com.auroraos.assistant.ui.AuroraAssistantApp
+import com.auroraos.assistant.ui.AuroraGlassTheme
+import com.auroraos.assistant.ui.LocalDotDashboard
 import com.auroraos.assistant.voice.VoiceSessionController
 import com.auroraos.assistant.voice.VoiceState
 import kotlinx.coroutines.CancellationException
@@ -79,33 +94,84 @@ class MainActivity : ComponentActivity() {
         refreshRoleStatus()
 
         setContent {
-            AuroraAssistantApp(
-                messages = messages,
-                history = history,
-                memories = memories,
-                settings = settings,
-                pendingConfirmation = pendingConfirmation,
-                micListening = micListening,
-                isExecuting = isExecuting,
-                appCount = appCount,
-                accessibilityEnabled = accessibilityEnabled,
-                onSendCommand = { command -> runCommand(command) },
-                onToggleVoice = { handleVoiceToggle() },
-                onCancelExecution = { cancelActive() },
-                onConfirmStep = { approved ->
-                    confirmDeferred?.complete(approved)
-                    confirmDeferred = null
-                    pendingConfirmation = null
-                },
-                onUpdateSettings = { updated -> updateSettings(updated) },
-                onClearHistory = { clearHistory() },
-                onDeleteMemory = { id -> deleteMemory(id) },
-                onClearMemories = { clearMemories() },
-                onOpenAccessibilitySettings = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-                isDefaultAssistant = roleStatus.isDefaultAssistant,
-                assistantRoleSupported = roleStatus.roleSupported,
-                onRequestDefaultAssistant = { roleLauncher.launch(AssistantRoleHelper.createSelectAssistantIntent(this)) },
-            )
+            val initialTab =
+                if (intent.hasExtra("aurora_task_id") || intent.hasExtra("aurora_approval_id")) {
+                    1
+                } else {
+                    0
+                }
+            var selectedTab by remember { mutableIntStateOf(initialTab) }
+            val dotTasks by runtime.agentRuntime.tasksFlow.collectAsState()
+            val dotApprovals by runtime.agentRuntime.approvalsFlow.collectAsState()
+            val dotEvents by runtime.agentRuntime.eventsFlow.collectAsState()
+            val dotMemories by runtime.agentRuntime.memoriesFlow.collectAsState()
+
+            AuroraGlassTheme {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background,
+                ) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        TabRow(selectedTabIndex = selectedTab) {
+                            Tab(
+                                selected = selectedTab == 0,
+                                onClick = { selectedTab = 0 },
+                                text = { Text("Assistant") },
+                            )
+                            Tab(
+                                selected = selectedTab == 1,
+                                onClick = { selectedTab = 1 },
+                                text = { Text("Local Dot (${dotTasks.size})") },
+                            )
+                        }
+                        if (selectedTab == 0) {
+                            AuroraAssistantApp(
+                                messages = messages,
+                                history = history,
+                                memories = memories,
+                                settings = settings,
+                                pendingConfirmation = pendingConfirmation,
+                                micListening = micListening,
+                                isExecuting = isExecuting,
+                                appCount = appCount,
+                                accessibilityEnabled = accessibilityEnabled,
+                                onSendCommand = { command -> runCommand(command) },
+                                onToggleVoice = { handleVoiceToggle() },
+                                onCancelExecution = { cancelActive() },
+                                onConfirmStep = { approved ->
+                                    confirmDeferred?.complete(approved)
+                                    confirmDeferred = null
+                                    pendingConfirmation = null
+                                },
+                                onUpdateSettings = { updated -> updateSettings(updated) },
+                                onClearHistory = { clearHistory() },
+                                onDeleteMemory = { id -> deleteMemory(id) },
+                                onClearMemories = { clearMemories() },
+                                onOpenAccessibilitySettings = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                                isDefaultAssistant = roleStatus.isDefaultAssistant,
+                                assistantRoleSupported = roleStatus.roleSupported,
+                                onRequestDefaultAssistant = { roleLauncher.launch(AssistantRoleHelper.createSelectAssistantIntent(this@MainActivity)) },
+                            )
+                        } else {
+                            LocalDotDashboard(
+                                modelState = runtime.agentRuntime.localModelState,
+                                tasks = dotTasks,
+                                approvals = dotApprovals,
+                                events = dotEvents,
+                                memories = dotMemories,
+                                onApprove = { id -> runtime.agentRuntime.resolveApproval(id, approved = true) },
+                                onDeny = { id -> runtime.agentRuntime.resolveApproval(id, approved = false) },
+                                onCancelTask = { id -> runtime.agentRuntime.cancelTask(id) },
+                                onDeleteMemory = { id ->
+                                    runtime.agentStore.delete(id)
+                                    runtime.agentRuntime.refreshSnapshot()
+                                },
+                                modifier = Modifier.fillMaxSize().padding(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 
