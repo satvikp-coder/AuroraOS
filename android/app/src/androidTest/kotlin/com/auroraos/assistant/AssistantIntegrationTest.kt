@@ -33,8 +33,8 @@ class AssistantIntegrationTest {
 
     @Before
     fun clearStores() {
-        context.getSharedPreferences("aurora_approved_memory", Context.MODE_PRIVATE).edit().clear().commit()
-        context.getSharedPreferences("aurora_local_state", Context.MODE_PRIVATE).edit().clear().commit()
+        assertTrue(context.getSharedPreferences("aurora_approved_memory", Context.MODE_PRIVATE).edit().clear().commit())
+        assertTrue(context.getSharedPreferences("aurora_local_state", Context.MODE_PRIVATE).edit().clear().commit())
     }
 
     @After
@@ -118,7 +118,7 @@ class AssistantIntegrationTest {
                 result = ToolResult("call", "draft_email", true, true, screen, data = mapOf("options" to screen)),
             )
         val entry = TaskHistoryEntry("plan", draft, "draft email", 1L, StepStatus.HANDED_OFF, screen, listOf(step))
-        assertTrue(persistence.saveHistory(listOf(entry)))
+        assertTrue("History save failed: ${persistence.lastHistoryError}", persistence.saveHistory(listOf(entry)))
         val raw = context.getSharedPreferences("aurora_local_state", Context.MODE_PRIVATE).getString("history_v1", "").orEmpty()
         assertFalse(raw.contains(draft))
         assertFalse(raw.contains(screen))

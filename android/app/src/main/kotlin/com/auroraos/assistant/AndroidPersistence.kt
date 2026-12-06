@@ -9,6 +9,7 @@ import com.auroraos.assistant.model.MemoryEntry
 import com.auroraos.assistant.model.StepStatus
 import com.auroraos.assistant.model.TaskHistoryEntry
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -99,6 +100,9 @@ class AndroidLocalPersistence(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences("aurora_local_state", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
 
+    var lastHistoryError: String? = null
+        private set
+
     fun loadSettings(): AssistantSettings = decode(SETTINGS_KEY) ?: AssistantSettings()
 
     fun saveSettings(settings: AssistantSettings): Boolean = encode(SETTINGS_KEY, settings)
@@ -116,9 +120,8 @@ class AndroidLocalPersistence(context: Context) {
             )
         }
 
-    fun saveHistory(history: List<TaskHistoryEntry>): Boolean =
-        encode(
-            HISTORY_KEY,
+    fun saveHistory(history: List<TaskHistoryEntry>): Boolean {
+        val redacted =
             history.take(50).map { entry ->
                 StoredTaskHistoryEntry(
                     planId = entry.planId,
@@ -127,8 +130,17 @@ class AndroidLocalPersistence(context: Context) {
                     finalStatus = entry.finalStatus,
                     toolNames = entry.steps.map { it.call.toolName },
                 )
-            },
-        )
+            }
+        return try {
+            val encoded = json.encodeToString(ListSerializer(StoredTaskHistoryEntry.serializer()), redacted)
+            preferences.edit().putString(HISTORY_KEY, encoded).commit().also { committed ->
+                lastHistoryError = if (committed) null else "SharedPreferences commit returned false"
+            }
+        } catch (error: Exception) {
+            lastHistoryError = "${error.javaClass.simpleName}: ${error.message ?: "no detail"}"
+            false
+        }
+    }
 
     private inline fun <reified T> decode(key: String): T? =
         try {
