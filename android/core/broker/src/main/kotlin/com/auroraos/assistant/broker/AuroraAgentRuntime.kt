@@ -5,6 +5,7 @@ import com.auroraos.assistant.model.AgentGoal
 import com.auroraos.assistant.model.AgentTask
 import com.auroraos.assistant.model.ApprovalRequest
 import com.auroraos.assistant.model.ExecutionOutcome
+import com.auroraos.assistant.model.LocalModelState
 import com.auroraos.assistant.model.TaskCheckpoint
 import com.auroraos.assistant.model.TaskState
 import com.auroraos.assistant.model.ToolCall
@@ -23,6 +24,7 @@ class AuroraAgentRuntime(
     private val screenObserver: ScreenObserver? = null,
     private val permissionChecker: (List<String>) -> Boolean = { false },
     private val appLauncher: (String) -> Boolean = { false },
+    val localModelState: LocalModelState = LocalModelState.UNAVAILABLE,
 ) {
     fun createGoal(
         title: String,

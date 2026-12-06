@@ -456,6 +456,36 @@ class SqliteAgentStore(
     override fun delete(id: String): Boolean = writableDatabase.delete("memories", "id = ?", arrayOf(id)) > 0
 
     @Synchronized
+    fun shouldNotify(
+        dedupKey: String,
+        cooldownMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean =
+        runCatching {
+            readableDatabase.rawQuery(
+                "SELECT last_notified_ms FROM notification_dedup WHERE dedup_key = ?",
+                arrayOf(dedupKey),
+            ).use { c ->
+                if (!c.moveToFirst()) return@use true
+                val lastMs = c.getLong(0)
+                (nowMs - lastMs) >= cooldownMs
+            }
+        }.getOrDefault(true)
+
+    @Synchronized
+    fun markNotified(
+        dedupKey: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        val cv =
+            ContentValues().apply {
+                put("dedup_key", dedupKey)
+                put("last_notified_ms", nowMs)
+            }
+        writableDatabase.insertWithOnConflict("notification_dedup", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    @Synchronized
     override fun clearAll(): Boolean {
         writableDatabase.delete("memories", null, null)
         return true

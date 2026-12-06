@@ -3,7 +3,9 @@ package com.auroraos.assistant
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -32,6 +34,7 @@ object ProactiveAgentNotifier {
         val incomplete = state.agentRuntime.incompleteTasks()
         val pendingApprovals = state.agentStore.listPendingApprovals()
         if (incomplete.isEmpty() && pendingApprovals.isEmpty()) return false
+        if (!state.agentStore.shouldNotify("pending_work", cooldownMs = 60_000L)) return false
 
         val manager =
             appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -57,15 +60,31 @@ object ProactiveAgentNotifier {
                 }
             }.trim()
 
+        val tapIntent =
+            Intent(appContext, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                incomplete.firstOrNull()?.let { putExtra("aurora_task_id", it.id) }
+                pendingApprovals.firstOrNull()?.let { putExtra("aurora_approval_id", it.id) }
+            }
+        val pendingIntent =
+            PendingIntent.getActivity(
+                appContext,
+                NOTIFICATION_ID,
+                tapIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+
         val notification =
             NotificationCompat.Builder(appContext, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setContentTitle("Aurora Local Dot")
                 .setContentText(summary)
+                .setContentIntent(pendingIntent)
                 .setAutoCancel(true)
                 .build()
 
         manager.notify(NOTIFICATION_ID, notification)
+        state.agentStore.markNotified("pending_work")
         return true
     }
 }

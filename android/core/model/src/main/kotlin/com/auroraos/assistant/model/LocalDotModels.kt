@@ -57,6 +57,16 @@ data class ApprovalRequest(
 )
 
 /**
+ * Honest on-device local LLM availability state (never faked as READY without weights).
+ */
+enum class LocalModelState {
+    UNAVAILABLE,
+    LOADING,
+    READY,
+    ERROR,
+}
+
+/**
  * Timeline event emitted by AuroraAgentRuntime.
  */
 data class AgentEvent(
