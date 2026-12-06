@@ -205,6 +205,10 @@ class ExecutionSafetyTest {
         assertTrue(AccessibilitySafetyPolicy.resolvedControlError("e", "com.example:id/delete Delete")!!.contains("not explicitly confirmed"))
         assertTrue(AccessibilitySafetyPolicy.resolvedControlError("search", "Pay now")!!.contains("blocked"))
         assertEquals(null, AccessibilitySafetyPolicy.resolvedControlError("Search", "com.example:id/search Search"))
+        assertTrue(AccessibilitySafetyPolicy.isAlwaysBlocked("Send money"))
+        assertTrue(AccessibilitySafetyPolicy.resolvedControlError("Send", "Send money")!!.contains("blocked"))
+        assertTrue(AccessibilitySafetyPolicy.resolvedControlError("Send", "com.example:id/delete Delete")!!.contains("different consequential action"))
+        assertEquals(null, AccessibilitySafetyPolicy.resolvedControlError("Send", "com.example:id/send Send photo"))
     }
 
     @Test
@@ -222,6 +226,26 @@ class ExecutionSafetyTest {
                     accessibilityEnabled = { true },
                 )
             val click = step(0, "screen_click", mapOf("package_name" to "com.whatsapp", "target" to "Send"), attempts = 3)
+            val result = broker.executePlan(plan(click), confirmStep = { true })
+            assertEquals(1, attempts)
+            assertEquals(StepStatus.FAILED, result.steps.single().status)
+        }
+
+    @Test
+    fun `unconfirmed click post-dispatch exception is never repeated`() =
+        runTest {
+            var attempts = 0
+            val broker =
+                ActionBroker(
+                    object : ToolExecutor {
+                        override suspend fun execute(call: ToolCall): ToolResult {
+                            attempts++
+                            throw IllegalStateException("post-dispatch observer failed")
+                        }
+                    },
+                    accessibilityEnabled = { true },
+                )
+            val click = step(0, "screen_click", mapOf("package_name" to "com.example", "target" to "Search"), attempts = 3)
             val result = broker.executePlan(plan(click), confirmStep = { true })
             assertEquals(1, attempts)
             assertEquals(StepStatus.FAILED, result.steps.single().status)

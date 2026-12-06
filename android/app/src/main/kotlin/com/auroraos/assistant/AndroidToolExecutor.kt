@@ -7,6 +7,7 @@ import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.Settings
 import com.auroraos.assistant.broker.AppDiscoveryRegistry
+import com.auroraos.assistant.broker.ScreenSemantics
 import com.auroraos.assistant.broker.ToolExecutor
 import com.auroraos.assistant.model.ExecutionOutcome
 import com.auroraos.assistant.model.ScreenContext
@@ -267,12 +268,20 @@ class AndroidToolExecutor(
         if (before.packageName != packageName) return fail(call, "Foreground package changed before text input; action cancelled.")
         val dispatch = service.performScopedAction("set_text", target, text, packageName)
         if (!dispatch.accepted) return fail(call, dispatch.message)
-        val after = waitForText(packageName, text, dispatch.targetResourceId, target, 2_000L)
+        val after = waitForText(packageName, text, dispatch.targetResourceId, dispatch.targetSemantics, 2_000L)
         return if (after != null) {
             AndroidAppDiscovery.markInteractionSuccess(appRegistry, packageName)
-            observedResult(call, after, "The query was verified in an observed editable field; result relevance is not assumed.")
+            observedResult(call, after, "The query was verified in the same observed editable field; result relevance is not assumed.")
         } else {
-            fail(call, "Text input was dispatched but the field contents could not be verified.", retryable = true)
+            ToolResult(
+                call.id,
+                call.toolName,
+                success = true,
+                verified = true,
+                message = "Text input was dispatched but the same field could not be verified. Review it; it will not be retried automatically.",
+                requiresUserInteraction = true,
+                outcome = ExecutionOutcome.HANDED_OFF,
+            )
         }
     }
 
@@ -346,8 +355,7 @@ class AndroidToolExecutor(
             val searchField =
                 screen?.controls?.any { control ->
                     control.isEditable &&
-                        listOfNotNull(control.resourceId, control.contentDescription, control.hint, control.text)
-                            .any { value -> value.contains("search|find|query", true) }
+                        ScreenSemantics.isSearchField(control.resourceId, control.contentDescription, control.hint, control.text)
                 } == true
             if (screen?.packageName == packageName && searchField) return screen
         }
@@ -358,7 +366,7 @@ class AndroidToolExecutor(
         packageName: String,
         text: String,
         resourceId: String?,
-        target: String,
+        resolvedIdentity: String?,
         timeoutMs: Long,
     ): ScreenContext? {
         val service = AuroraAccessibilityService.instance ?: return null
@@ -372,7 +380,10 @@ class AndroidToolExecutor(
                         if (!resourceId.isNullOrBlank()) {
                             control.resourceId == resourceId
                         } else {
-                            listOfNotNull(control.resourceId, control.contentDescription, control.hint, control.text).any { it.contains(target, true) }
+                            ScreenSemantics.identitiesMatch(
+                                resolvedIdentity,
+                                listOfNotNull(control.resourceId, control.contentDescription, control.hint).joinToString(" "),
+                            )
                         }
                 } == true
             if (screen?.packageName == packageName && sameField) return screen

@@ -28,7 +28,8 @@ data class ValidationResult(
 object AccessibilitySafetyPolicy {
     private val alwaysBlocked =
         Regex(
-            """(?i)^(?:.*\b)?(?:pay|payment|place\s+order|buy|buy\s+now|purchase\s+now|checkout|confirm\s+order|confirm\s+purchase|complete\s+purchase|card\s+number|otp|password)(?:\b.*)?$""",
+            """(?i)^(?:.*\b)?(?:pay|payment|send\s+money|transfer\s+money|upi|place\s+order|buy|buy\s+now|""" +
+                """purchase\s+now|checkout|confirm\s+order|confirm\s+purchase|complete\s+purchase|card\s+number|otp|password)(?:\b.*)?$""",
         )
     private val confirmationRequired =
         Regex(
@@ -49,8 +50,22 @@ object AccessibilitySafetyPolicy {
             ) -> "The resolved control is a payment, purchase, credential or permission action and is blocked."
             requiresConfirmation(actualSemantics) && !requiresConfirmation(requestedTarget) ->
                 "The requested label resolved to a consequential control that was not explicitly confirmed."
+            requiresConfirmation(actualSemantics) && actionFamilies(actualSemantics) != actionFamilies(requestedTarget) ->
+                "The resolved control is a different consequential action from the one shown for confirmation."
             else -> null
         }
+
+    private fun actionFamilies(value: String): Set<String> {
+        val lower = value.lowercase()
+        return buildSet {
+            if (Regex("""\bsend\b""").containsMatchIn(lower)) add("SEND")
+            if (Regex("""\bdelete\b""").containsMatchIn(lower)) add("DELETE")
+            if (Regex("""\bcall\b""").containsMatchIn(lower)) add("CALL")
+            if (Regex("""\b(?:publish|post)\b""").containsMatchIn(lower)) add("PUBLISH")
+            if (Regex("""\bshare\b""").containsMatchIn(lower)) add("SHARE")
+            if (Regex("""\b(?:purchase|order)\b""").containsMatchIn(lower)) add("ORDER")
+        }
+    }
 }
 
 class ActionBroker(
@@ -235,8 +250,10 @@ class ActionBroker(
 
             var result: ToolResult? = null
             val attempts =
-                if (def.requiresConfirmation || step.requiresConfirmation || consequentialClick) {
-                    1 // Never repeat a confirmed/non-idempotent dispatch automatically.
+                if (def.requiresConfirmation || step.requiresConfirmation || consequentialClick ||
+                    step.call.toolName in setOf("screen_click", "screen_input", "accessibility_action")
+                ) {
+                    1 // Never repeat a UI dispatch automatically after a timeout or uncertain postcondition.
                 } else {
                     step.retryPolicy.maxAttempts.coerceIn(1, 3)
                 }

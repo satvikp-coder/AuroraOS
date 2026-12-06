@@ -7,6 +7,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.auroraos.assistant.broker.AccessibilitySafetyPolicy
 import com.auroraos.assistant.broker.ScreenObserver
+import com.auroraos.assistant.broker.ScreenSemantics
 import com.auroraos.assistant.broker.ScreenTextSanitizer
 import com.auroraos.assistant.broker.SensitiveMemoryGuard
 import com.auroraos.assistant.model.ScreenContext
@@ -99,8 +100,7 @@ class AuroraAccessibilityService : AccessibilityService(), ScreenObserver {
         val scopedControls =
             if (isConversation) {
                 controls.filter { control ->
-                    val semanticId = control.resourceId?.contains("search|contact|name|title|send|attach|camera|call|back", true) == true
-                    control.isEditable || semanticId || control.contentDescription != null
+                    ScreenSemantics.isConversationControl(control.resourceId, control.contentDescription, control.isEditable)
                 }
             } else {
                 controls
@@ -234,7 +234,7 @@ class AuroraAccessibilityService : AccessibilityService(), ScreenObserver {
                     node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args),
                     "Text dispatch requested; the same field must be reinspected.",
                     node.viewIdResourceName,
-                    actualSemantics,
+                    identitySemantics(node),
                 )
             }
             else -> AccessibilityDispatch(false, "Unsupported accessibility action.")
@@ -265,18 +265,15 @@ class AuroraAccessibilityService : AccessibilityService(), ScreenObserver {
                 node.contentDescription?.toString(),
                 node.hintText?.toString(),
             )
-        val exact = nodes.filter { node -> candidates(node).any { it.equals(target, true) } }
-        if (exact.size == 1) return exact.single()
-        if (exact.size > 1) return null
-        val partial = nodes.filter { node -> candidates(node).any { it.contains(target, true) } }
-        if (partial.size == 1) return partial.single()
-        if (partial.size > 1) return null
+        ScreenSemantics.uniqueMatch(
+            nodes,
+            exact = { node -> candidates(node).any { it.equals(target, true) } },
+            partial = { node -> candidates(node).any { it.contains(target, true) } },
+        )?.let { return it }
         if (target.equals("search", true)) {
-            val search =
-                nodes.filter { node ->
-                    candidates(node).any { value -> SEARCH_SYNONYMS.any { synonym -> value.contains(synonym, true) } }
-                }
-            return search.singleOrNull()
+            return nodes.filter { node ->
+                candidates(node).any { value -> SEARCH_SYNONYMS.any { synonym -> value.contains(synonym, true) } }
+            }.singleOrNull()
         }
         return null
     }
@@ -285,6 +282,13 @@ class AuroraAccessibilityService : AccessibilityService(), ScreenObserver {
         listOfNotNull(
             node.viewIdResourceName,
             node.text?.toString(),
+            node.contentDescription?.toString(),
+            node.hintText?.toString(),
+        ).joinToString(" ")
+
+    private fun identitySemantics(node: AccessibilityNodeInfo): String =
+        listOfNotNull(
+            node.viewIdResourceName,
             node.contentDescription?.toString(),
             node.hintText?.toString(),
         ).joinToString(" ")
