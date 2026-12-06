@@ -30,7 +30,7 @@ Scope: commits `b551a00`, `2f5e8cd`, `e343595` and subsequent fixes on the same 
 
 ## Negative regression evidence
 
-Executed JVM tests (86 tests, 0 failures/errors/skips) cover untrusted low-risk tool rejection, resolved-control deception and Buy/Confirm-order variants, no-repeat consequential dispatch, payment/purchase blocks, sensitive input/memory, malformed packages, unsafe URLs, denied confirmation, cancelled plans, prerequisite failure, uncertain-handoff blocking, exception safety, bounded timeout/retry, handoff-versus-success, sequential review propagation, app/entity ambiguity, missing apps and no automatic resume. See `ExecutionSafetyTest`, `IntelligentPlannerTest`, `ActionBrokerTest`, `AppDiscoveryRegistryTest` and speech tests.
+Executed JVM tests (91 tests, 0 failures/errors/skips) cover untrusted low-risk tool rejection, resolved-control deception and Buy/Confirm-order variants, no-repeat consequential dispatch, payment/purchase blocks, sensitive input/memory, malformed packages, unsafe URLs, denied confirmation, cancelled plans, prerequisite failure, uncertain-handoff blocking, exception safety, bounded timeout/retry, handoff-versus-success, sequential review propagation, app/entity ambiguity, missing apps and no automatic resume. See `ExecutionSafetyTest`, `IntelligentPlannerTest`, `ActionBrokerTest`, `AppDiscoveryRegistryTest` and speech tests.
 
 Instrumentation adds real Android SharedPreferences recreation/update/delete, sensitive-memory rejection, opt-in settings/history, PackageManager discovery and protected manifest service checks. These tests are compiled locally and executed by the Android 14 CI emulator job; local AVD execution is unavailable because no AVD is configured.
 
